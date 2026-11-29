@@ -674,6 +674,7 @@ describe("the #regroup replays on the all-pass null (ROADMAP C41)", () => {
     run();
     const r = replayHour(40);
     assert.deepEqual([...(r.unscoredGroups ?? [])], ["ci-unit"], "the flaky job is still unscored, and says so");
+    assert.equal(r.referenceUsable, true, "C42: the other jobs were scored, so the replay is not blind");
     assert.deepEqual(r.allPassNull?.units.map((u) => u.group).sort(), ["ci-e2e", "ci-integration"]);
     assert.ok(r.tiles.some((t) => t.group === "ci-e2e" && t.shapeTag === "dip"));
   });

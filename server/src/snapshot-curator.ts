@@ -149,6 +149,12 @@ export interface SnapshotPackage {
    * clear" is exactly the failure mode recorded in the silence-vs-blindness
    * field finding. Only reference-derived tiles (spike/dip/step/divergence) are
    * suppressed; gap tiles are structural and still emitted.
+   *
+   * Under `allPassBinaryNull` with a grouped lens it is also true when the
+   * pooled reference cannot ground a comparison but at least one group was
+   * scored on its own (ROADMAP C42): the groups are judged one by one, so one
+   * job's non-{0,1} window must not mark another job's raised dip as blind.
+   * The groups it left out are in `unscoredGroups`.
    */
   referenceUsable: boolean;
   /**
@@ -1085,11 +1091,11 @@ export class SnapshotCurator {
     // Under allPassBinaryNull (C18) an all-pass pass/fail reference is a
     // yardstick too — the same predicate, asked with the windows it needs.
     const allPassOn = this.allPass !== null;
-    const referenceUsable =
+    const pooledUsable =
       referenceYardstick(refStats, allPassOn ? { reference: reference.windows, observation: windows } : undefined) !== null;
     const globalStats = {
       mean: refStats.mean,
-      stdDev: referenceUsable ? Math.sqrt(refStats.variance) : 0,
+      stdDev: pooledUsable ? Math.sqrt(refStats.variance) : 0,
       windowCount: reference.windows.length,
       eventCount: refStats.count,
     };
@@ -1103,6 +1109,11 @@ export class SnapshotCurator {
     // reference — paired by label, which is why applyLens puts every group on a
     // shared grid and sorts groups deterministically.
     const { units, unscoredGroups } = buildScoringUnits(observation, reference, refStats, allPassOn);
+    // C42: with the all-pass null the pooled windows can fail the yardstick (one group's window is not
+    // {0, 1}) while other groups are scored on their own; a raised tile must not sit beside "blind".
+    // Only that case flips — off, ungrouped, or with no group scored, the flag is the pooled one as before.
+    const grouped = observation.groups !== undefined && observation.groups.length > 0;
+    const referenceUsable = pooledUsable || (allPassOn && grouped && units.length > 0);
     const allPassUnits: AllPassUnit[] | undefined = allPassOn ? [] : undefined;
     const overdispersed = this.opts.nullModel === "overdispersed";
     if (overdispersed) {

@@ -2153,6 +2153,44 @@ describe("SnapshotCurator — all-pass reference on the exact two-level null (C1
     assert.equal(pkg.tiles.some((t) => t.group === "agent-c" && t.regionStart !== 4000 && t.shapeTag !== "baseline"), false);
   });
 
+  it("keeps the package's referenceUsable true when one group's window is not {0,1} but another is scored (C42)", () => {
+    // 30 one-second windows of 100 passes per job; then one window where job-e2e fails 6 and job-unit
+    // holds one 0.5 (a flaky result). The pooled windows are not pass/fail; the groups are judged one by one.
+    const jobs = ["job-e2e", "job-int", "job-unit"];
+    const ev = (ws: number, job: string, values: number[]): LensEvent[] =>
+      values.map((value, k) => ({ ts: ws + k, value, keys: { agentId: job } }));
+    const refEvents = Array.from({ length: 30 }, (_, i) => i * 1000).flatMap((ws) => jobs.flatMap((j) => ev(ws, j, Array(100).fill(1))));
+    const obsAt = 30_000;
+    const obsFor = (unitValue: number) => [
+      ...ev(obsAt, "job-e2e", Array.from({ length: 100 }, (_, k) => (k < 6 ? 0 : 1))),
+      ...ev(obsAt, "job-int", Array(100).fill(1)),
+      ...ev(obsAt, "job-unit", Array.from({ length: 100 }, (_, k) => (k === 0 ? unitValue : 1))),
+    ];
+    const ref = applyLens(refEvents, GROUPED);
+    const flaky = applyLens(obsFor(0.5), GROUPED);
+
+    const on = new SnapshotCurator({ allPassBinaryNull: true }).curate(flaky, ref);
+    assert.equal(on.referenceUsable, true, "a group was scored, so the package is not blind");
+    assert.deepEqual(on.unscoredGroups, ["job-unit"], "the non-{0,1} group is named unscored");
+    assert.deepEqual(on.allPassNull!.units.map((u) => u.group), ["job-e2e", "job-int"]);
+    assert.deepEqual(on.tiles.filter((t) => t.shapeTag === "dip").map((t) => t.group), ["job-e2e"]);
+    assert.equal(on.globalStats.stdDev, 0, "the pooled yardstick is still reported as it is");
+
+    // Unchanged elsewhere: the option off (pooled all-pass: blind, every group unscored) ...
+    const off = new SnapshotCurator({}).curate(flaky, ref);
+    assert.equal(off.referenceUsable, false);
+    assert.deepEqual(off.unscoredGroups, jobs);
+    // ... every group non-{0,1}: no unit, so blind ...
+    const allHalf = applyLens(jobs.flatMap((j) => ev(obsAt, j, Array(100).fill(0.5))), GROUPED);
+    const none = new SnapshotCurator({ allPassBinaryNull: true }).curate(allHalf, ref);
+    assert.equal(none.referenceUsable, false);
+    assert.deepEqual(none.unscoredGroups, jobs);
+    // ... and pass/fail data everywhere reads as C18 did.
+    const clean = new SnapshotCurator({ allPassBinaryNull: true }).curate(applyLens(obsFor(0), GROUPED), ref);
+    assert.equal(clean.referenceUsable, true);
+    assert.equal(clean.unscoredGroups, undefined);
+  });
+
   it("stays blind outside pass/fail data: a weighted reference, a non-binary observation, a mean below 1", () => {
     const { observation, reference } = binaryPair([{ n: 800, k: 3 }], allPassRef());
     const curator = new SnapshotCurator({ allPassBinaryNull: true });
