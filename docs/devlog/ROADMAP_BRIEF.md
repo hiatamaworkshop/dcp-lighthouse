@@ -7615,3 +7615,20 @@ user 決定 (2026-11-29): C18 は C40 込みなので、配線すると e2e の 
 - `/status` の `allPassNull.live` は replays 2・scoredGroups 2・suppressedWindows 0
 
 常駐の受け手 (3001) では有効にしていない (C39 と同じく自前の流れでは未測定。有効にするかは user 判断)。
+
+## 2026-11-29 (4) — C42: グループ別の全 pass の帰無で、package の `referenceUsable` とタイルが食い違う不整合
+
+C41 の後のレビューで起票された項目 (台帳 C42) を、手元で再現して範囲を確かめてから直した。
+
+**再現** (ビルド済みの `Comparator`、`allPassBinaryNull: true`、`group_by: ["agentId"]`、3 ジョブ × 30 時間の全 pass の参照、観測 1 時間で `ci-e2e` に 6 件の失敗): `ci-unit` の 1 件を `flaky` (lens の値 0.5) にすると `{ referenceUsable: false, unscoredGroups: ["ci-unit"], dips: ["ci-e2e"] }`。flaky なしなら `referenceUsable: true`。
+原因は `curate()` が package の `referenceUsable` を、分ける前の窓 (参照も観測も) に対する `referenceYardstick` で決めていたこと。全 pass の帰無は観測の窓も {0,1} であることを求めるので、1 ジョブの 0.5 で分ける前の判定だけが落ち、グループごとの採点 (`buildScoringUnits`) は進む。C18 で入った食い違いで、2026-08-18 に潰した「`referenceUsable: false` と異常タイルの同居」のグループ版。
+
+**範囲** (起票の文面より狭い):
+- 読み手: `index.ts` の replay は「replay reference UNUSABLE」と誤って警告する (package は捨てずに流す)。`prow-attribution.ts` の `replayCoarseThenRegroup` はタイルを捨てて `blind: true` と数える。`dashboard.ts` の `isReroutedAgentBacked` は `gateComparator` (全 pass の帰無なし) を使うので、この食い違いは起きない
+- 今の流れでは起きない: Prow (`prow-events.ts`) と `ingest` (`ingest-build.ts`) は pass/fail だけを出し、skipped は捨てる。`test-stream` は疎化しないので重みも付かない。{0,1} だけの unweighted な流れでは、あるグループが採点できるなら分ける前も採点できる (分ける前が偽になるのは参照が薄いか全件失敗のときで、どのグループも採点できない)。よって C18 の Prow の探索・確認の数えはこの修正で変わらない (レポートは回し直していない。この論理による)
+- trigger 経由でも届かない: 分ける前の参照が全 pass のとき、出荷の粗窓 (全 pass の帰無なし) はこの窓で盲目になり、失敗数の数えも 0.5 の窓を数えない。C41 の flaky の試験は replay を直接呼んでいる
+
+**修正** (`snapshot-curator.ts`): 分ける前の判定を `pooledUsable` に分け、`referenceUsable = pooledUsable || (全 pass の帰無が on && グループ別 && 採点できた単位が 1 つ以上)`。
+起票の完了条件にあった「全グループが unscored なら偽」は採らなかった。off のときは分ける前で真ならグループが全部 unscored でも真で、on だけ意味を変えないため。`globalStats.stdDev` は分ける前の判定のまま (全 pass なら 0)。`SnapshotPackage.referenceUsable` の説明に追記。
+
+**試験** (+1、全体 839、全 green): curator で、1 ジョブが 0.5 を含み別ジョブが失敗する窓で `referenceUsable: true`・`unscoredGroups: ["job-unit"]`・dip は `job-e2e` だけ。off は従来どおり盲目で全グループ unscored、全ジョブが 0.5 なら盲目、pass/fail だけなら C18 のまま。C41 の flaky の試験にも `referenceUsable: true` を足した。

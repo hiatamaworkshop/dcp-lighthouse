@@ -4,9 +4,15 @@
 
 ## 予定
 
-- [ ] C42
+(なし。提案は C43 常駐の受け手での C39・C41 の有効化と保持幅、保留・提案は C7・C11)
 
 ## 閉じた項目
+
+- [x] C42 グループ別の全 pass 帰無で package の `referenceUsable` が偽になる不整合を直す (2026-11-29、レビューで起票・範囲を確かめて修正。記録は ROADMAP_BRIEF の 2026-11-29 （4） の節)
+  - 不整合: `allPassBinaryNull` かつグループ別で、全ジョブの参照が全 pass のとき 1 ジョブの観測窓に {0,1} 以外 (flaky の 0.5・重みつき) が混ざると、分ける前の窓で決める `referenceUsable` が偽なのに別ジョブの dip が立つ。読み手は `index.ts` の replay の警告 (package は捨てない) と `prow-attribution.ts` (タイルを捨てて盲目と数える)。`isReroutedAgentBacked` は `gateComparator` (全 pass の帰無なし) なので対象外
+  - 今の流れでは起きない: Prow と `ingest` は pass/fail だけを出し (skipped は捨てる)、`test-stream` には疎化が無い。{0,1} だけの unweighted な流れでは、グループが採点できるなら分ける前も採点できる (分ける前が偽になるのは参照が薄いか全件失敗のときで、そのときはどのグループも採点できない) ので、C18 の Prow の数えも変わらない
+  - 修正 (`snapshot-curator.ts`): 全 pass の帰無が on でグループ別のとき、採点できたグループが 1 つでもあれば `referenceUsable` を真にする。分ける前で真なら従来どおり真 (on/off で意味を揃えるため、起票時の「全グループが unscored なら偽」は採らなかった)。`globalStats.stdDev` は分ける前の判定のまま
+  - 試験 839 件 (+1、ほか C41 の flaky の試験に 1 行)、全 green。`prow-attribution` 専用の試験は足していない (この窓では粗窓が発火せず、trigger 経由で届かない。curator の修正が `re.referenceUsable` を直す)
 
 - [x] C41 全 pass の参照の帰無 (C18) を本番の `#regroup` につなぐ (2026-11-29、user 決定で 1 試験の回帰の捕捉の低下を受け入れ、opt-in `LIGHTHOUSE_ALL_PASS_NULL=1` で実装。記録は ROADMAP_BRIEF の 2026-11-29 （3） の節)
   - `coarse-replay-trigger.ts` (`parseAllPassNull`・`describeAllPassNull`・`replayComparator`)・`index.ts` (`#regroup` の replay だけを `allPassBinaryNull: true` の Comparator で採点)・`dashboard.ts` (replay の SSE と `/status` の `allPassNull`)・`dashboard/app.js` (replay パネルの注記)
@@ -191,19 +197,6 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C42. グループ別の全 pass 帰無でパッケージの `referenceUsable` が偽になる不整合を直す
-
-背景 (2026-11-29 レビュー): `snapshot-curator.ts` の `curate()` (`L1084–1103`) は、`allPassBinaryNull` が有効なときもグループ分割前の混合窓 (`reference.windows` と `observation.windows`) に対する `referenceYardstick(refStats, ...)` でパッケージ全体の `referenceUsable` を決めている。
-そのため、全ジョブの参照が全 pass (`refStats.variance === 0`) のもとで、1 つのジョブ (例: `ci-unit`) の観測窓に `{0, 1}` 以外の値 (`flaky` の `0.5` や重みつき事象) が混ざり、別のジョブ (例: `ci-e2e`) が失敗すると、混合観測窓が 2 値でなくなり **`pkg.referenceUsable` が `false` (盲目) になる一方、`buildScoringUnits()` はグループ単位で判定するため `pkg.tiles` には `ci-e2e` の `dip` タイルが立つ** (`coarse-replay-trigger.test.ts` 末尾の flaky 混入試験で実際に `{ referenceUsable: false, unscoredGroups: ["ci-unit"], dips: ["ci-e2e"] }` になっている)。
-この状態になると、`prow-attribution.ts` (`replayCoarseThenRegroup` の `if (re.referenceUsable)`) が立っている `dip` タイルを捨てて `blind: true, groups: []` と誤判定し、本番の `index.ts` も `[brain] replay reference UNUSABLE` と誤警告を出し、`dashboard.ts` の `isReroutedAgentBacked` も `false` を返す (2026-08-18 に潰した「`referenceUsable: false` と異常タイルの同居」のグループ版)。
-あわせて C41 時点の `README.md` のテスト総数表記 (`831 件` → 最新件数) の同期漏れも揃える。
-
-#### 完了条件
-- [ ] `allPassBinaryNull` 有効かつグループ別のレンズ (`observation.groups` 非空) で、少なくとも 1 つのグループが採点可能な単位 (`units.length > 0`) を持てたときはパッケージの `referenceUsable` が `true` になり、全グループが `unscoredGroups` に落ちたときは `false` になる (`snapshot-curator.ts`)
-- [ ] `allPassBinaryNull` 未設定 (`false` / 省略) およびグループなしのレンズでは package がバイト同一のまま変わらない (`mock`・既定 `test-stream`・A/B シード集合)
-- [ ] 試験 (`snapshot-curator.test.ts`・`coarse-replay-trigger.test.ts`・`prow-attribution`): 全 pass 参照の上で 1 ジョブに `flaky` (`0.5`) や重みつきが混ざり別ジョブが失敗したとき、非 `{0, 1}` ジョブだけが `unscoredGroups` に載り、失敗ジョブに `dip` が立ち、パッケージの `referenceUsable` が `true` になり、`replayCoarseThenRegroup` が失敗ジョブへ正しく帰属することを固定する
-- [ ] 全単体試験と `agent-hub` の `docs:check` が通り、`README.md`・`CLAUDE.md` のテスト総数と `docs/devlog/ROADMAP_BRIEF.md` の記録を最新に揃える
 
 ### C43. 常駐の `ingest` 受け手で C39・C41 を有効にし、散発実行での保持幅を決める
 状態: 提案

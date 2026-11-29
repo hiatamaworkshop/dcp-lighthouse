@@ -342,9 +342,10 @@ Phase 0 + Phase 1 実装完了。以後の工程は L1–L5 に再編済み — 
 - [x] **2 値の厳密な裾を 2,000 件超でも** (2026-11-28、C40) — `CurationOptions.exactBinaryTail` (opt-in) で、pass/fail の窓を件数によらず厳密な Beta-Binomial の mid-p で読む。観測した個数から外向きに漸化式で足し、残りが無視できると証明できるときだけ打ち切る。既定では gate の z が 2,000 → 2,001 件で跳ねる (参照の失敗が通算 1 件で、失敗 3 件の窓が −3.96 → −13.29) が、opt-in では一致する。$10^5$ 件の窓 1 つで 0.1 ms 未満。本番の配線には未投入 (C18 が内側で使う)。詳細は ROADMAP_BRIEF.md 2026-11-28 (11)
 - [x] **全 pass の参照でも採点する** (2026-11-29、C18) — `CurationOptions.allPassBinaryNull` (opt-in) で、失敗が 1 件も無かった参照を C40 の厳密な裾 (Jeffreys) で読む。失敗 2 件未満の dip は立てずに名乗り、step は検定しない。使用済みの Prow 89 日で線を決めてコミットし、未使用の 11-16〜11-27 で 16/16 成立 (ジョブ別 1 時間窓の盲目 unit 17.6% → 0・誤発火 0・5 試験の植え込み 20/20)。e2e の 1 試験の植え込みは 9/20 → 5/20 に落ちるが、全部 C40 の分。本番の配線には未投入 (C41)。詳細は ROADMAP_BRIEF.md 2026-11-29 (2)
 - [x] **全 pass の帰無を本番の自動 replay へ** (2026-11-29、C41) — `LIGHTHOUSE_ALL_PASS_NULL=1` (opt-in、`test-stream` のみ) で、自動の `#regroup` replay だけを C18 の帰無で採点し、参照が全 pass のジョブを `unscoredGroups` に落とさない。粗窓と RuleBrain の replay は従来のまま。replay の SSE と `/status` の `allPassNull` が線・「この流れでは未測定」・採点数と抑止数を名乗る。C40 込みなので 1 試験の回帰の捕捉は落ちる (user 判断で受け入れ)。詳細は ROADMAP_BRIEF.md 2026-11-29 (3)
-- [ ] **次**: 予定は空。保留・提案は量チャネル (C7)・窓要約履歴の窓数上限 (C11)。仮想ストリームの常設 (F3) は未着手
+- [x] **グループ別の全 pass の帰無の `referenceUsable`** (2026-11-29、C42) — 1 ジョブの窓に {0,1} 以外が混ざると、別ジョブの dip が立つのに package が盲目と名乗る食い違いを直した (採点できたグループがあれば真)。Prow と `ingest` は pass/fail だけなので今の流れでは起きない。詳細は ROADMAP_BRIEF.md 2026-11-29 (4)
+- [ ] **次**: 予定は空。提案は常駐の受け手での C39・C41 の有効化と保持幅 (C43)、保留・提案は量チャネル (C7)・窓要約履歴の窓数上限 (C11)。仮想ストリームの常設 (F3) は未着手
 
-現在テスト計 838 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
+現在テスト計 839 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
 
 ## 実データ較正期間の運用
 
