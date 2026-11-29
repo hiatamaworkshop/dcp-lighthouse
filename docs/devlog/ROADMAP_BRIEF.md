@@ -7595,3 +7595,23 @@ opt-in のときは、$n \le 2{,}000$ を含む全ての 2 値の厳密経路 (g
 - area の e2e/12 は off 20/20 → c40 19/20 → on 19/20 (これも C40)
 
 **読み**: C18 は確認範囲で、盲目を解き (unit 17.6% → 0)、誤発火を増やさず、5 試験以上の植え込みの捕捉と時期を変えなかった。全 pass の参照の上の本物の失敗の塊は 12 日に 0 件で、得の側は実データでは未確認のまま。本番に配線するときの判断点は、C18 が C40 込みであるため e2e の 1 試験の回帰の捕捉 (粗い 1 時間窓・ジョブ別) が約半分になることで、1 試験の回帰は持続の名乗り (C21、植え込み 180/180) の担当になる。
+
+## 2026-11-29 (3) — C41: C18 の全 pass の帰無を本番の `#regroup` につなぐ (`LIGHTHOUSE_ALL_PASS_NULL=1`)
+
+user 決定 (2026-11-29): C18 は C40 込みなので、配線すると e2e の 1 試験の回帰の捕捉 (1 時間窓・ジョブ別) が約半分になる (確認範囲 9/20 → 5/20、全部 C40 の分) が、それを受け入れて opt-in で配線する。1 試験の回帰は持続の名乗り (C21) の担当。線 (`minFailures` 2) は動かしていない。
+
+**配線**:
+- `coarse-replay-trigger.ts`: `parseAllPassNull` (`"1"` だけ。`test-stream` 以外・`"1"` 以外は起動時に拒否)・`describeAllPassNull` (view `regroup`・`minFailures`・`exactBinaryTail: true`・「Prow 08-19〜11-15 で決め 11-16〜11-27 で確かめた線で、この流れでは未測定」・1 試験の回帰の捕捉が落ちること)・`replayComparator(view, live, regroup)` (`#regroup` のときだけ専用の Comparator を返す)
+- `index.ts`: 出荷の Comparator の options を `liveComparatorOptions` に切り出し、opt-in のときだけ `{ ...liveComparatorOptions, allPassBinaryNull: true }` の `regroupComparator` を作る (同じ `windowHistory`)。replay は scope の view で選ぶので、粗窓・RuleBrain の RC replay・`/control/replay` は従来のまま。`prow-attribution.ts` の `regroupOptions` (C18 を測った分け方) と同じ。replay ごとに、全 pass の帰無で採点したジョブと `minFailures` で抑止した窓を 1 行ずつ出す。起動ログに値と basis
+- `dashboard.ts`: `allPassNull` を持つ replay の SSE に読み方 (`allPassNull`) を添え、`/status` に `allPassNull` (読み方 + `live`: 起動からの replay 数・採点したジョブ数・抑止した窓数・直近の replay の単位)。数えは購読者の有無の前に行う (ブラウザが無くても `/status` が言える)。未設定なら両方キーごと無い
+- `dashboard/app.js`: replay パネルの感度の行の後ろに「all-pass null scored …」(抑止があればその数)・「no group needed it」。**ブラウザでは見ていない** (`node --check` の構文検査は通る)
+
+**試験** (+7、全体 838、全 green): 起動拒否 (子プロセスで `index.js`)・`replayComparator` の選び分け・1 ジョブに 6 件の失敗を全 pass の参照の上に置くと opt-in で `e2e` にだけ dip が立ち `unscoredGroups` が空 (未設定では 3 ジョブとも unscored、C39 の記録どおり)・粗窓の package は opt-in の有無で `generatedAt` を除いて同一・未設定では `/status` と replay の SSE のキーが従来どおり・薄い窓 (20 件) の失敗 1 件は gate を越えるがタイルにならず `suppressed` に名乗る・flaky (0.5) を含む窓のジョブは opt-in でも盲目のまま。
+試験を書いて分かったこと: flaky を含む窓は粗窓でも発火しない (この試験は trigger を経ずに同じ replay を直接呼んだ)。
+
+**実サーバ** (別ポート 3011、`prow` 2026-09-24〜26 を 3600 倍、`LIGHTHOUSE_RELATIVE_BURST=1` と併用。使用済みの探索データで、配線の確認だけ): replay は 2 回。
+- 09-24 07 時 (`coarse dip (4.7σ)`、参照は流し始めから 7 時間で `THIN` 23%): unit (10,521 件) と integration (822 件) が全 pass の参照のまま採点された (未設定なら `unscoredGroups`)。タイル 1 枚
+- 09-26 01 時 (`coarse dip (11.6σ) + relative burst (5 failed > 3.0)`、C39 で見た窓): 3 ジョブとも参照に失敗があり、`allPassNull.units` は空 (出番なし)
+- `/status` の `allPassNull.live` は replays 2・scoredGroups 2・suppressedWindows 0
+
+常駐の受け手 (3001) では有効にしていない (C39 と同じく自前の流れでは未測定。有効にするかは user 判断)。

@@ -19,9 +19,9 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-11-29、C18 まで)
+## 現在地 (2026-11-29、C41 まで)
 
-- **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 831 件
+- **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 838 件
 - **実データ較正期間 (Wikimedia / OTel、第 1〜5 段階) は完了**。収集は 2026-11-17 に停止 (タスク無効化・データ保持)。未使用の保留期間は無い
 - **いまの実データは公開 CI の試験結果 (Kubernetes Prow、`data/prow/`)**。1 時間窓 × 参照 30 窓の構成 (`LIGHTHOUSE_PROFILE=test-stream`)・
   持続の名乗り (`/persistence`)・粗窓発火からのグループ別自動 replay まで本番配線済み (C12〜C28)。`mock` が既定で従来のまま
@@ -42,8 +42,10 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 - **C40 (2026-11-28)**: `CurationOptions.exactBinaryTail` (opt-in) で 2 値の窓を件数によらず厳密な Beta-Binomial の mid-p で読む (`betaBinomialTail`、外向きの漸化式・証明できるときだけ打ち切り)。
   既定は gate の z が 2,000 → 2,001 件で跳ねる (失敗 3 件で −3.96 → −13.29)。`selection.exactBinaryTail` で名乗る。本番の配線には未投入
 - **C18 (2026-11-29)**: `CurationOptions.allPassBinaryNull` (opt-in、C40 を内側で有効にする) で全 pass かつ {0,1} の参照を厳密な帰無で採点 (述語 `referenceYardstick` 1 つ・`minFailures` 2 未満の dip は `allPassNull` に名乗る・step は検定しない)。
-  探索 (Prow 89 日) で線を決めてコミットし、未使用の 11-16〜11-27 で 16/16 成立 (`run-prow-c18-report --confirm`)。ジョブ別 1 時間窓の盲目を 0 にし誤発火は増えないが、全 pass の参照の上の得は確認範囲では現れず、e2e の 1 試験の植え込みは C40 の分で 9/20 → 5/20。本番の配線には未投入 (C41)
-- **次**: 台帳 `## 予定` は空。提案は C41 (C18 を本番の `#regroup` に opt-in で配線、C40 込みで 1 試験の回帰の捕捉が落ちる点が user 判断)。保留・提案は C7 量チャネル・C11 履歴窓数上限。詳細は `docs/roadmap.md`
+  探索 (Prow 89 日) で線を決めてコミットし、未使用の 11-16〜11-27 で 16/16 成立 (`run-prow-c18-report --confirm`)。ジョブ別 1 時間窓の盲目を 0 にし誤発火は増えないが、全 pass の参照の上の得は確認範囲では現れず、e2e の 1 試験の植え込みは C40 の分で 9/20 → 5/20
+- **C41 (2026-11-29)**: `LIGHTHOUSE_ALL_PASS_NULL=1` (opt-in、`test-stream` のみ) で C18 を自動の `#regroup` replay だけに配線 (`replayComparator` が view で選ぶ。粗窓・RuleBrain の replay は出荷のまま)。replay の SSE と `/status` の `allPassNull` が線・「この流れでは未測定」・採点数と抑止数を名乗る。
+  1 試験の回帰の捕捉が落ちるのは user 判断で受け入れ。常駐の受け手では未有効
+- **次**: 台帳 `## 予定` は空。保留・提案は C7 量チャネル・C11 履歴窓数上限。詳細は `docs/roadmap.md`
 - 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |
@@ -65,7 +67,7 @@ npm test                          # tsc && node --test "dist/*.test.js" (scripts
 - `npm test` は **`dist/*.test.js` を指定**する。ディレクトリ指定だと `dist/index.js` (実サーバ) が起動して `EADDRINUSE` になる
 - `npm test` は送り手 `scripts/lighthouse-test.mjs` を通る (C37)。`LIGHTHOUSE_INGEST_URL` があるときだけ結果を灯台へ送る。node の試験の中から node の試験を起こすときは `NODE_TEST_CONTEXT` を消す (残すと子が親へ報告する形で走る)
 - `BRAIN_MODE=claude` は **実課金の API 呼び出し**が走る (既定は `rule`)。配線確認は `ANTHROPIC_BASE_URL` のスタブで課金ゼロにできる
-- 環境変数: `LIGHTHOUSE_PROFILE=mock|test-stream` / `LIGHTHOUSE_SOURCE=mock|prow|ingest` (`prow` は記録済み Prow を仮想時計再生、`ingest` は `POST /ingest/build` で JSON / JUnit XML 投入) / `LIGHTHOUSE_PERSIST_HISTORY=N` (持続の名乗りに flaky の履歴、C36・opt-in) / `LIGHTHOUSE_INGEST_LOG=<path>` (`ingest` の受理ビルドを再起動をまたいで保つ、C37・opt-in) / `LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=N` (その古い部分をチェックポイントへ畳む、C38・opt-in) / `LIGHTHOUSE_RELATIVE_BURST=1` (相対の同時多発で自動 replay、C39・opt-in・`test-stream` のみ) / `PORT` (既定 3001)
+- 環境変数: `LIGHTHOUSE_PROFILE=mock|test-stream` / `LIGHTHOUSE_SOURCE=mock|prow|ingest` (`prow` は記録済み Prow を仮想時計再生、`ingest` は `POST /ingest/build` で JSON / JUnit XML 投入) / `LIGHTHOUSE_PERSIST_HISTORY=N` (持続の名乗りに flaky の履歴、C36・opt-in) / `LIGHTHOUSE_INGEST_LOG=<path>` (`ingest` の受理ビルドを再起動をまたいで保つ、C37・opt-in) / `LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=N` (その古い部分をチェックポイントへ畳む、C38・opt-in) / `LIGHTHOUSE_RELATIVE_BURST=1` (相対の同時多発で自動 replay、C39・opt-in・`test-stream` のみ) / `LIGHTHOUSE_ALL_PASS_NULL=1` (`#regroup` の replay を全 pass の帰無で採点、C41・opt-in・`test-stream` のみ) / `PORT` (既定 3001)
 - ブラウザでの実地確認は skill `run-lighthouse`、Wikimedia 収集器の運用は skill `wiki-collector-ops`
 
 ---

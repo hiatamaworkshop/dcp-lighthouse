@@ -4,9 +4,14 @@
 
 ## 予定
 
-(なし。提案は C41 本番の `#regroup` への配線、保留・提案は C7・C11)
+- [ ] C42
 
 ## 閉じた項目
+
+- [x] C41 全 pass の参照の帰無 (C18) を本番の `#regroup` につなぐ (2026-11-29、user 決定で 1 試験の回帰の捕捉の低下を受け入れ、opt-in `LIGHTHOUSE_ALL_PASS_NULL=1` で実装。記録は ROADMAP_BRIEF の 2026-11-29 （3） の節)
+  - `coarse-replay-trigger.ts` (`parseAllPassNull`・`describeAllPassNull`・`replayComparator`)・`index.ts` (`#regroup` の replay だけを `allPassBinaryNull: true` の Comparator で採点)・`dashboard.ts` (replay の SSE と `/status` の `allPassNull`)・`dashboard/app.js` (replay パネルの注記)
+  - 実サーバ (3011、`prow` 09-24〜26、使用済み): 09-24 07 時の replay で unit・integration が全 pass の参照のまま採点された。09-26 01 時の replay は全ジョブの参照に失敗があり、全 pass の帰無の出番なし
+  - 試験 838 件 (+7)、全 green。常駐の受け手 (3001) では未有効。dashboard の描画は**ブラウザで見ていない**
 
 - [x] C18 全 pass の参照でも採点できる帰無 (2026-11-29、opt-in `CurationOptions.allPassBinaryNull` で実装・探索で線を決めてコミットし、未使用の Prow 2026-11-16〜11-27 で 16/16 成立。記録は ROADMAP_BRIEF の 2026-11-29・2026-11-29 （2） の節)
   - `snapshot-curator.ts`: 述語 `referenceYardstick` 1 つ (`isReferenceUsable` はその包み)。全 pass かつ {0,1} の単位を C40 の厳密な裾 (Jeffreys) で採点し、`minFailures` (既定 2) 未満の dip は `allPassNull.units[].suppressed` へ、step は検定しない
@@ -187,77 +192,24 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
 
-### C39. 参照に対する同時多発 (C34) を本番の粗窓と自動 replay につなぐ
-状態: 完了 (2026-11-28)
+### C42. グループ別の全 pass 帰無でパッケージの `referenceUsable` が偽になる不整合を直す
 
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-28 (2) (C34 の規則と確認)・2026-11-28 (9) (補助案)。2026-11-28 に user 決定。
-C34 の `relativeFailureBurst` は全 pass の参照でも動く (参照の平均 0 なら閾値 3、4 件から発火) が、使っているのはレポートと `prow-replay.ts` だけで、`index.ts`・`coarse-replay-trigger.ts` には無い。
-本番の粗窓が固定 10 件の `failures.bursts` でしか自動 replay を起こさないため、4〜9 件の同時失敗は下向きタイルが立たない限り `#regroup` に届かない。
-閾値は Treeherder と Prow で決めて確かめたもので、自前の `ingest` の流れでは未測定。常駐の受け手で有効にするかは、入ってから user が決める。
-
-#### 完了条件
-- [x] `LIGHTHOUSE_RELATIVE_BURST=1` (opt-in。`test-stream` 以外・`1` 以外の値は起動時に拒否) で、本番の粗窓の curator に `relativeFailureBurst: true` (`C34_RELATIVE_BURST` の既定値) が渡り、package に `relativeFailures` が載る
-- [x] 未設定なら package・SSE・`/status`・起動ログがバイト同一 (既存の試験が無修正で通る)
-- [x] `CoarseReplayTrigger` が `relativeFailures.bursts` の窓でも `#regroup` の replay を発火する (重複抑止は従来と同じ窓区間ごと)。`relativeFailures.blind: true` の窓では発火せず、盲目であることを SSE と `/status` が名乗る
-- [x] SSE と `/status` が「閾値は Treeherder・Prow で決めて確かめた値で、この流れでは未測定」と名乗る (C36 と同じ形)
-- [x] dashboard の失敗数のパネルに、相対の同時多発を固定 10 件の `bursts` と区別して描く (ブラウザで見たか、見ていないかを記録に書く) — ブラウザでは見ていない (構文検査と SSE の中身まで)
-- [x] 試験: 発火する経路・盲目で発火しない経路・未設定でのバイト同一・不正な値での起動拒否
-- [x] 記録済みの Prow 89 日を本番の配線 (`replayThroughShippedWiring`) に流し、package の `relativeFailures.bursts` の窓と件数が `run-treeherder-c34-report` の Prow 側の数えと一致する
-
-### C40. 2 値の厳密な裾を `EXACT_MAX_COUNT` を越えても計算する
-状態: 完了 (2026-11-28)
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-28 (9) の 2 番。2026-11-28 に user 決定 (C18 の前提)。`exactZ` は `n > EXACT_MAX_COUNT` (2,000、`snapshot-curator.ts`) で一律 `null` を返し正規近似へ落ちる。
-Prow の 1 時間合算 (約 3,500 件)・`e2e` 単体の全 pass 参照窓の 51%・自前 `ingest` の 1 時間窓 (2,569 件) が 2,000 を越える。
-参照に失敗 1 件 ($c_0 = 1$) あるとき、2,000 を越えると $k = 1$ が正規近似で `5.21σ` に跳ねる不連続もある (実装後の実測: `5.21σ` は生の z。gate の z は −1.96 → −2.51、$k = 3$ で −3.96 → −13.29。2026-11-28 (11))。
-$O(n^2)$ になるのは 3 値以上だけで、2 値 (`levels === 2`) の Beta-Binomial の裾は失敗数 $k$ の側から対数比の漸化式で足せば $O(k)$ で厳密に出る。
-既定の出力を変えるので opt-in にする。C18 の opt-in はこれを内側で有効にする。
+背景 (2026-11-29 レビュー): `snapshot-curator.ts` の `curate()` (`L1084–1103`) は、`allPassBinaryNull` が有効なときもグループ分割前の混合窓 (`reference.windows` と `observation.windows`) に対する `referenceYardstick(refStats, ...)` でパッケージ全体の `referenceUsable` を決めている。
+そのため、全ジョブの参照が全 pass (`refStats.variance === 0`) のもとで、1 つのジョブ (例: `ci-unit`) の観測窓に `{0, 1}` 以外の値 (`flaky` の `0.5` や重みつき事象) が混ざり、別のジョブ (例: `ci-e2e`) が失敗すると、混合観測窓が 2 値でなくなり **`pkg.referenceUsable` が `false` (盲目) になる一方、`buildScoringUnits()` はグループ単位で判定するため `pkg.tiles` には `ci-e2e` の `dip` タイルが立つ** (`coarse-replay-trigger.test.ts` 末尾の flaky 混入試験で実際に `{ referenceUsable: false, unscoredGroups: ["ci-unit"], dips: ["ci-e2e"] }` になっている)。
+この状態になると、`prow-attribution.ts` (`replayCoarseThenRegroup` の `if (re.referenceUsable)`) が立っている `dip` タイルを捨てて `blind: true, groups: []` と誤判定し、本番の `index.ts` も `[brain] replay reference UNUSABLE` と誤警告を出し、`dashboard.ts` の `isReroutedAgentBacked` も `false` を返す (2026-08-18 に潰した「`referenceUsable: false` と異常タイルの同居」のグループ版)。
+あわせて C41 時点の `README.md` のテスト総数表記 (`831 件` → 最新件数) の同期漏れも揃える。
 
 #### 完了条件
-- [x] `CurationOptions` の opt-in で、2 値 (`levels === 2`) の `exactZ` と `exactWindowMde` が `n > EXACT_MAX_COUNT` でも厳密な裾を返す。3 値以上と opt-in 無しは従来どおり
-- [x] $n \le 2{,}000$ で既存の厳密計算と一致する (許容の誤差を試験で固定)
-- [x] $c_0 = 1$ の参照で、$n = 2{,}000$ と $n = 2{,}001$ の前後の $z$ に正規近似の跳ねが無いことを試験で固定する
-- [x] $n = 10^5$ の窓 1 つの計算時間を測って記録に書く
-- [x] 未設定なら package がバイト同一 (`mock`・`test-stream`・A/B のシード集合)
+- [ ] `allPassBinaryNull` 有効かつグループ別のレンズ (`observation.groups` 非空) で、少なくとも 1 つのグループが採点可能な単位 (`units.length > 0`) を持てたときはパッケージの `referenceUsable` が `true` になり、全グループが `unscoredGroups` に落ちたときは `false` になる (`snapshot-curator.ts`)
+- [ ] `allPassBinaryNull` 未設定 (`false` / 省略) およびグループなしのレンズでは package がバイト同一のまま変わらない (`mock`・既定 `test-stream`・A/B シード集合)
+- [ ] 試験 (`snapshot-curator.test.ts`・`coarse-replay-trigger.test.ts`・`prow-attribution`): 全 pass 参照の上で 1 ジョブに `flaky` (`0.5`) や重みつきが混ざり別ジョブが失敗したとき、非 `{0, 1}` ジョブだけが `unscoredGroups` に載り、失敗ジョブに `dip` が立ち、パッケージの `referenceUsable` が `true` になり、`replayCoarseThenRegroup` が失敗ジョブへ正しく帰属することを固定する
+- [ ] 全単体試験と `agent-hub` の `docs:check` が通り、`README.md`・`CLAUDE.md` のテスト総数と `docs/devlog/ROADMAP_BRIEF.md` の記録を最新に揃える
 
-### C18. 全 pass の参照でも採点できる帰無 (稀な失敗の流れ)
-状態: 完了 (2026-11-29)
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-17 (4)・2026-11-28 (9)。Prow の試験結果では、本番の 10 s 窓・1 s 窓で失敗のある窓の 0/77・0〜2/113 しか参照が使えない。
-使えない参照の 92〜99% は「全部 pass で分散が 0」(`isReferenceUsable` が偽)。curator は参照が使えないと採点しないので、失敗が 1 件も無かった直後の失敗で盲目になる。
-
-- 2026-11-28 user 決定: 帰無を opt-in で変える (既定の「分散 0 の参照は使わない」は不変)。起こす理由は短い窓ではなく、1 時間窓の `#regroup` のジョブ別の盲目 (下の実測) と自前 `ingest` の定常状態
-- 下調べ (2026-11-28 (9)) は Prow 3 週・89 日 = 使用済みの探索データで、`BB(0.5)` 厳密・`minFailures: 2` もそれを見て選んだ。確認は未取り込みの Prow 2026-11-16 以降で 1 回だけ行う
-- 本番 (`#regroup`・`ingest`) への配線は、確認が成立してから別項目にする (C34 → C39 と同じ順)
-- 案 (2026-11-28 (9) 下調べで具体化): opt-in `allPassBinaryNull` — unweighted かつ `{0, 1}` の 2 値ストリームに限り、全 pass 参照 (`effectiveN >= MIN_VALID_COUNT`・`variance === 0`・`mean === 1`) を 2 値厳密 Beta-Binomial 帰無 ($O(k)$ 計算で `EXACT_MAX_COUNT = 2_000` 制限を 2 値のみ解除) と `minFailures: 2` (単発 flaky 抑止、1 試験の継続は C21/C22 `PersistenceDetector` に委ねる) で採点する。`isReferenceUsable` / `curate` ループ / `buildScoringUnits` / `collectUnreachableTails` / `windowMde` / `detectSteps` の 6 箇所と `categoricalModel` の全 pass 非対称を整合させる
-- 下調べの実測 (2026-11-28 (9)):
-  - 単発 flaky ($k=1$) の暴発: 全 pass 参照の単発失敗は $N_{\text{ref}}/n$ が大きい窓で `BB(0.5)`・`BB(1.0)`・`CP95`/`CP99` いずれでも誤発火する (Prow 3 週 `10min` で 1〜3/35、`60s` で 4〜52/114)。`BB(0.5)` exact + $k \ge 2$ なら 0/35・0/114 に抑えられ、自前 `ingest` 30 ビルドで $k=2$ (`3.36σ`)・3 ビルドで $k=3$ (`2.55σ`) から検出。なお `60s` の $k \ge 2$ (3 窓) は参照長不足 ($N_{\text{ref}}/n < 1$) でどの帰無でも 0/3
-  - `EXACT_MAX_COUNT = 2_000` の壁: Prow 1 時間合算 (~3,500 件)・`e2e` 単体の全 pass 参照窓の 51% (22/43)・自前 `ingest` の初回 1 時間窓 (2,569 件) が 2,000 超。2 値の $O(k)$ 厳密化は $c_0=1$ の正規近似フォールバック爆発 (`5.21σ`) と $c_0=0 \to 1$ の単調性段差も同時に防ぐ
-  - 影響範囲の拡大: C12 (2026-11-17 (5)) の合算 1 時間窓では盲目 0.0〜1.2% だが、89 日間 Prow の 1 時間窓ジョブ別 (`#regroup`) では `unit` 16.5%・`integration` 19.2%・`e2e` 2.6% (うち $k \ge 2$ が 10 窓) が全 pass 参照で `unscoredGroups` に落ちている。自前 `ingest` (C37/C38) の定常状態でも同様
-  - 補助策: 全 pass 参照で動く C34 (`relativeFailureBurst`) の本番配線は C39 に起票した
-
-#### 完了条件
-- [x] `CurationOptions.allPassBinaryNull` (opt-in、C40 の厳密な裾を内側で有効にする): unweighted・値が `{0, 1}` だけ・`effectiveN >= MIN_VALID_COUNT`・`variance === 0`・`mean === 1` の参照を、2 値の Beta-Binomial 帰無で採点する。条件を外れる参照は従来どおり盲目と名乗る (2026-11-29、観測側の窓も {0, 1} であることを条件に加えた)
-- [x] 採点可能性の判定は述語 1 つにし、`curate` のループ・`buildScoringUnits`・`collectUnreachableTails`・`windowMde`・`detectSteps`・package の `referenceUsable` と `categoricalModel` がそれを呼ぶ (コピーを作らない)。各箇所に全 pass 参照の試験がある (`referenceYardstick`、`isReferenceUsable` はその薄い包み)
-- [x] 全 pass の参照の窓で、失敗が `minFailures` (既定 2) 未満なら下向きのタイルを立てない。`windowScores` に $z$ は残し、抑止したことを package が名乗る (`allPassNull.units[].suppressed`)
-- [x] 全 pass の参照では `detectSteps` が step を検定せず、そのことを名乗る (窓の `dip` に委ねる。`stepsTested: false`)
-- [x] 未設定なら package がバイト同一 (`mock`・`test-stream`・A/B のシード集合)
-- [x] 判定の基準 (単発の失敗での誤発火・`#regroup` のジョブ別の盲目の割合・C20 と同じ規則の植え込みでのジョブ別の捕捉) と線を、確認範囲 (Prow 2026-11-16 以降、3 ジョブ) を取り込む前にコミットする (2026-11-29 user 承認。`run-prow-c18-report.ts` の `LINES`、範囲は 2026-11-16〜11-27。探索の読みは ROADMAP_BRIEF 2026-11-29)
-- [x] 確認範囲を取り込み、1 回だけ読んで成立・不成立をそのまま記録する (不成立でも線は動かさない)。植え込みなしの対照を同じ出力に並べる (2026-11-29、16/16 成立。3b は等号。記録は ROADMAP_BRIEF 2026-11-29 (2))
-
-### C41. 全 pass の参照の帰無 (C18) を本番の `#regroup` につなぐ
+### C43. 常駐の `ingest` 受け手で C39・C41 を有効にし、散発実行での保持幅を決める
 状態: 提案
 
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-29・2026-11-29 (2)。C18 の確認が成立したので、C34 → C39 と同じ順で別項目にした。
-`allPassBinaryNull` を使っているのはレポートと `prow-replay.ts`・`prow-attribution.ts` だけで、`index.ts` の Comparator には無い。
-本番の `#regroup` は、ジョブ自身の参照が全 pass だと `unscoredGroups` に落とす (Prow 89 日で unit 16.6%・integration 19.1%・e2e 7.4% の境界、確認範囲で unit 17.6%)。
+背景 (2026-11-29 実機確認): 常駐の `run-lighthouse-ingest.ps1` (ポート 3001) は現在 `LIGHTHOUSE_RELATIVE_BURST` (C39) も `LIGHTHOUSE_ALL_PASS_NULL` (C41) も未設定。また実機の `data/ingest/builds.jsonl` は最後の投入から 34 時間 (`test-stream` の `retentionMs`) を越えると `RetentionBuffer` から全事象が流出し、`/status` の `liveReference` が再び `referenceCoverage: 0` (ウォームアップ盲目) に戻る (毎時走る Prow と異なり、自前の試験は開発中だけ散発的に走るため週末や別作業を挟むたびに粗窓が空になる。一方 `/persistence` はビルド列と C38 チェックポイントで動くため盲目にならない)。
 
-- 決めること (user): C18 は C40 込みなので、配線すると e2e の 1 試験の回帰の捕捉 (1 時間窓・ジョブ別) が約半分になる (確認範囲 9/20 → 5/20・11/20 → 5/20、全部 C40 の分)。出荷の gate が 2,000 件超の窓で正規近似に落ちて大きく読んでいた分で、較正の側に寄せる変更。1 試験の回帰は持続の名乗り (C21) が拾う
-- 案: opt-in の環境変数 (例 `LIGHTHOUSE_ALL_PASS_NULL=1`、`test-stream` のみ) で、`#regroup` の replay を採点する Comparator にだけ渡す (粗窓は出荷のまま)。`prow-attribution.ts` の `regroupOptions` と同じ分け方
-- 自前 `ingest` の粗窓に入れるかは別に決める (`minFailures` が効くのは薄い窓と `ingest` で、Prow の 1 時間窓では一度も効いていない)
-
-#### 完了条件
-- [ ] opt-in (`test-stream` 以外・不正な値は起動時に拒否) で、`#regroup` の replay の curator に `allPassBinaryNull: true` が渡り、package に `allPassNull` が載る。粗窓の package は変わらない
-- [ ] 未設定なら package・SSE・`/status`・起動ログがバイト同一 (既存の試験が無修正で通る)
-- [ ] SSE と `/status` が、全 pass の参照で採点したジョブ・`minFailures` で抑止した窓・「Prow で決めて確かめた値で、この流れでは未測定」を名乗る
-- [ ] 試験: 全 pass のジョブが `unscoredGroups` から外れて採点される経路・{0,1} 以外の流れで盲目のまま・未設定でのバイト同一・不正な値での起動拒否
+- user が決めること:
+  1. 常駐の `run-lighthouse-ingest.ps1` で `LIGHTHOUSE_RELATIVE_BURST=1` と `LIGHTHOUSE_ALL_PASS_NULL=1` をセットで有効にするか (両方を有効にすれば、4 件以上の同時失敗は C39 粗窓 → C41 `#regroup` 帰属、1〜3 件の継続は `/persistence` が担うため、粗窓自体への C18 投入は不要になる)
+  2. 自前 `ingest` の粗窓を週末またぎでも生かすため保持幅を伸ばすか (例: `-KeepHours` と揃えて 168 時間)、それとも自前 `ingest` の主力は `/persistence` と割り切り粗窓の 34 時間保持はそのままにするか
