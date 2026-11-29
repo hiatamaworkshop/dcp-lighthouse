@@ -4,9 +4,15 @@
 
 ## 予定
 
-- [ ] C18
+(なし。提案は C41 本番の `#regroup` への配線、保留・提案は C7・C11)
 
 ## 閉じた項目
+
+- [x] C18 全 pass の参照でも採点できる帰無 (2026-11-29、opt-in `CurationOptions.allPassBinaryNull` で実装・探索で線を決めてコミットし、未使用の Prow 2026-11-16〜11-27 で 16/16 成立。記録は ROADMAP_BRIEF の 2026-11-29・2026-11-29 （2） の節)
+  - `snapshot-curator.ts`: 述語 `referenceYardstick` 1 つ (`isReferenceUsable` はその包み)。全 pass かつ {0,1} の単位を C40 の厳密な裾 (Jeffreys) で採点し、`minFailures` (既定 2) 未満の dip は `allPassNull.units[].suppressed` へ、step は検定しない
+  - 探索 (Prow 89 日、ジョブ別 1 時間窓): 盲目 unit 16.6%・integration 19.1%・e2e 7.4% → 0、誤発火は増えない (失敗 0 件 0/5,778・1 件 0/429)。`minFailures` はこの配線では一度も効かない
+  - 確認: 盲目 unit 17.6% → 0、誤発火 0、few 20/20、区間内の捕捉 on 232 = c40 232 (得は現れず)。e2e の 1 試験の植え込みは 9/20 → 5/20 (全部 C40 の分)
+  - 試験 831 件 (+11)、全 green。本番の配線には入れていない (C41 に起票)
 
 - [x] C40 2 値の厳密な裾を `EXACT_MAX_COUNT` を越えても計算する (2026-11-28、opt-in `CurationOptions.exactBinaryTail` で実装。記録は ROADMAP_BRIEF の 2026-11-28 （11） の節)
   - `snapshot-curator.ts` の `betaBinomialTail`: 観測した個数から外向きに比の漸化式で足し、残りが和の $10^{-17}$ 未満と証明できるときだけ打ち切る。opt-in では $n \le 2{,}000$ も同じ和を通るので継ぎ目が無い。`selection.exactBinaryTail` で名乗る
@@ -215,6 +221,7 @@ $O(n^2)$ になるのは 3 値以上だけで、2 値 (`levels === 2`) の Beta-
 - [x] 未設定なら package がバイト同一 (`mock`・`test-stream`・A/B のシード集合)
 
 ### C18. 全 pass の参照でも採点できる帰無 (稀な失敗の流れ)
+状態: 完了 (2026-11-29)
 
 設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-17 (4)・2026-11-28 (9)。Prow の試験結果では、本番の 10 s 窓・1 s 窓で失敗のある窓の 0/77・0〜2/113 しか参照が使えない。
 使えない参照の 92〜99% は「全部 pass で分散が 0」(`isReferenceUsable` が偽)。curator は参照が使えないと採点しないので、失敗が 1 件も無かった直後の失敗で盲目になる。
@@ -236,4 +243,21 @@ $O(n^2)$ になるのは 3 値以上だけで、2 値 (`levels === 2`) の Beta-
 - [x] 全 pass の参照では `detectSteps` が step を検定せず、そのことを名乗る (窓の `dip` に委ねる。`stepsTested: false`)
 - [x] 未設定なら package がバイト同一 (`mock`・`test-stream`・A/B のシード集合)
 - [x] 判定の基準 (単発の失敗での誤発火・`#regroup` のジョブ別の盲目の割合・C20 と同じ規則の植え込みでのジョブ別の捕捉) と線を、確認範囲 (Prow 2026-11-16 以降、3 ジョブ) を取り込む前にコミットする (2026-11-29 user 承認。`run-prow-c18-report.ts` の `LINES`、範囲は 2026-11-16〜11-27。探索の読みは ROADMAP_BRIEF 2026-11-29)
-- [ ] 確認範囲を取り込み、1 回だけ読んで成立・不成立をそのまま記録する (不成立でも線は動かさない)。植え込みなしの対照を同じ出力に並べる
+- [x] 確認範囲を取り込み、1 回だけ読んで成立・不成立をそのまま記録する (不成立でも線は動かさない)。植え込みなしの対照を同じ出力に並べる (2026-11-29、16/16 成立。3b は等号。記録は ROADMAP_BRIEF 2026-11-29 (2))
+
+### C41. 全 pass の参照の帰無 (C18) を本番の `#regroup` につなぐ
+状態: 提案
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-29・2026-11-29 (2)。C18 の確認が成立したので、C34 → C39 と同じ順で別項目にした。
+`allPassBinaryNull` を使っているのはレポートと `prow-replay.ts`・`prow-attribution.ts` だけで、`index.ts` の Comparator には無い。
+本番の `#regroup` は、ジョブ自身の参照が全 pass だと `unscoredGroups` に落とす (Prow 89 日で unit 16.6%・integration 19.1%・e2e 7.4% の境界、確認範囲で unit 17.6%)。
+
+- 決めること (user): C18 は C40 込みなので、配線すると e2e の 1 試験の回帰の捕捉 (1 時間窓・ジョブ別) が約半分になる (確認範囲 9/20 → 5/20・11/20 → 5/20、全部 C40 の分)。出荷の gate が 2,000 件超の窓で正規近似に落ちて大きく読んでいた分で、較正の側に寄せる変更。1 試験の回帰は持続の名乗り (C21) が拾う
+- 案: opt-in の環境変数 (例 `LIGHTHOUSE_ALL_PASS_NULL=1`、`test-stream` のみ) で、`#regroup` の replay を採点する Comparator にだけ渡す (粗窓は出荷のまま)。`prow-attribution.ts` の `regroupOptions` と同じ分け方
+- 自前 `ingest` の粗窓に入れるかは別に決める (`minFailures` が効くのは薄い窓と `ingest` で、Prow の 1 時間窓では一度も効いていない)
+
+#### 完了条件
+- [ ] opt-in (`test-stream` 以外・不正な値は起動時に拒否) で、`#regroup` の replay の curator に `allPassBinaryNull: true` が渡り、package に `allPassNull` が載る。粗窓の package は変わらない
+- [ ] 未設定なら package・SSE・`/status`・起動ログがバイト同一 (既存の試験が無修正で通る)
+- [ ] SSE と `/status` が、全 pass の参照で採点したジョブ・`minFailures` で抑止した窓・「Prow で決めて確かめた値で、この流れでは未測定」を名乗る
+- [ ] 試験: 全 pass のジョブが `unscoredGroups` から外れて採点される経路・{0,1} 以外の流れで盲目のまま・未設定でのバイト同一・不正な値での起動拒否
