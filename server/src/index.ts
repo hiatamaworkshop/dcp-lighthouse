@@ -24,7 +24,9 @@ import type { SnapshotPackage } from "./snapshot-curator.js";
 import { Comparator, assertComparable } from "./comparison.js";
 import { WindowHistory } from "./window-history.js";
 import { resolveStreamProfile } from "./stream-profile.js";
-import { CoarseReplayTrigger, COARSE_REPLAY_VIEW, describeRelativeBurst, parseRelativeBurst } from "./coarse-replay-trigger.js";
+import {
+  CoarseReplayTrigger, COARSE_REPLAY_VIEW, describeAllPassNull, describeRelativeBurst, parseAllPassNull, parseRelativeBurst, replayComparator,
+} from "./coarse-replay-trigger.js";
 import { checkSourceProfile, loadProwLive, maxReplaySpeed, parsePersistHistory, prowEventExtractor, type ProwLiveSource, type ProwPersistenceFeed } from "./prow-live.js";
 import { LiveBuildIngestor } from "./ingest-build.js";
 import { IngestLog, parseIngestLogKeepHours, parseIngestLogPath, restoreFromLog } from "./ingest-log.js";
@@ -88,6 +90,19 @@ const relativeBurstOn = parseRelativeBurst(process.env.LIGHTHOUSE_RELATIVE_BURST
 const relativeBurst = relativeBurstOn
   ? describeRelativeBurst(
       LIGHTHOUSE_SOURCE === "ingest" ? "the ingested build stream" : LIGHTHOUSE_SOURCE === "prow" ? "Prow days outside 2026-08-19…11-15 (days inside it are the spent data the values were fixed on)" : "the mock stream",
+    )
+  : undefined;
+/**
+ * LIGHTHOUSE_ALL_PASS_NULL=1 (ROADMAP C41, opt-in, test-stream only): the automatic grouped replays
+ * (`#regroup`) are scored with C18's `allPassBinaryNull`, so a job whose own reference held no failure is
+ * scored instead of left in `unscoredGroups`. The live coarse view and RuleBrain's replays are scored as
+ * before. SSE replay messages and /status say the line was fixed on Prow, not on this stream. Unset:
+ * packages, SSE, /status and the boot log are as before.
+ */
+const allPassNullOn = parseAllPassNull(process.env.LIGHTHOUSE_ALL_PASS_NULL, profile.name);
+const allPassNull = allPassNullOn
+  ? describeAllPassNull(
+      LIGHTHOUSE_SOURCE === "ingest" ? "the ingested build stream" : LIGHTHOUSE_SOURCE === "prow" ? "Prow days outside 2026-08-19…11-27 (days inside it are the spent data the line was fixed and confirmed on)" : "the mock stream",
     )
   : undefined;
 /**
@@ -269,11 +284,17 @@ for (const view of ["coarse", "fine"]) windowHistory.track(registry.getObserve("
 // failureCount (ROADMAP C19): only the test-stream profile counts failed tests per window and calls a
 // burst; the mock stream's packages are unchanged.
 // relativeFailureBurst (ROADMAP C39): only with LIGHTHOUSE_RELATIVE_BURST=1, C34's defaults.
-const comparator = new Comparator({
+const liveComparatorOptions = {
   spikeZThreshold: 2.0, includeBaseline: true, sensitivityPower: 0.8, volumeChannel: true,
   ...(profile.failureBurstAt !== undefined ? { failureCount: profile.failureBurstAt } : {}),
   ...(relativeBurstOn ? { relativeFailureBurst: true } : {}),
-}, windowHistory);
+};
+const comparator = new Comparator(liveComparatorOptions, windowHistory);
+// allPassBinaryNull (ROADMAP C41): only with LIGHTHOUSE_ALL_PASS_NULL=1, and only for the `#regroup`
+// replays — the same split prow-attribution.ts's `regroupOptions` made when C18 was measured.
+const regroupComparator = allPassNullOn
+  ? new Comparator({ ...liveComparatorOptions, allPassBinaryNull: true }, windowHistory)
+  : undefined;
 // The §A gate asks "did the curator flag this agent", which must not depend on
 // how many tiles a reader is shown: maxTiles drops the smallest first, so with
 // several agents alarming at once a real flag could be cut and the claim
@@ -478,6 +499,7 @@ const dashboard  = new DashboardServer(
   persistHistory,
   liveIngestor,
   relativeBurst,
+  allPassNull,
 );
 
 // Two parallel observation views
@@ -646,7 +668,9 @@ setInterval(() => {
         const scope = parseScope(d.qProposal.scope);
         let pkg;
         try {
-          pkg = comparator.compare(buffer, lens, registry.getCompare(scope.target, scope.view) ?? {}, { fromTs, toTs });
+          // C41: the `#regroup` replays get their own comparator when LIGHTHOUSE_ALL_PASS_NULL=1.
+          pkg = replayComparator(scope.view, comparator, regroupComparator)
+            .compare(buffer, lens, registry.getCompare(scope.target, scope.view) ?? {}, { fromTs, toTs });
         } catch (err) {
           console.warn(
             `[brain] replay FAILED for ${JSON.stringify(lens)} over [${fromTs}, ${toTs}]: ` +
@@ -674,6 +698,13 @@ setInterval(() => {
           );
         }
         console.log(`[brain] replay snapshot: ${pkg.tiles.length} tiles, span ${JSON.stringify(pkg.spanMs)}`);
+        // C41: which groups were scored only because the all-pass null read them, and which dips it held back.
+        for (const u of pkg.allPassNull?.units ?? []) {
+          const held = u.suppressed.length > 0
+            ? `; ${u.suppressed.length} window(s) with fewer than ${pkg.allPassNull!.minFailures} failures raised no tile (${u.suppressed.map((s) => `${s.failed} failed, z ${s.gateZ.toFixed(2)}`).join(", ")})`
+            : "";
+          console.log(`[brain] replay all-pass null: ${u.group ?? "(all)"} scored against ${u.referenceEvents} passes${held}`);
+        }
         replays.push(pkg);
       }
     }
@@ -763,5 +794,11 @@ if (relativeBurst !== undefined) {
   console.log(
     `[lighthouse] LIGHTHOUSE_RELATIVE_BURST=1 — relative failure bursts (z=${relativeBurst.zThreshold}, trim ${relativeBurst.trimTop}, ` +
       `≥${relativeBurst.minFailures} failures, ≥${relativeBurst.minRefWindows} reference windows) also replay grouped. ${relativeBurst.basis}`,
+  );
+}
+if (allPassNull !== undefined) {
+  console.log(
+    `[lighthouse] LIGHTHOUSE_ALL_PASS_NULL=1 — #${allPassNull.view} replays score all-pass references on the exact two-level null ` +
+      `(≥${allPassNull.minFailures} failures for a tile, exact tail at every size). ${allPassNull.basis}`,
   );
 }

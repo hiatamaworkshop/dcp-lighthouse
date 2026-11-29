@@ -23,10 +23,15 @@
  * C34's `relativeFailures`, and its bursts (4–9 failures against an all-pass
  * reference, which the fixed 10 never names) trigger the same replay. A blind
  * relative channel names no burst, so it triggers nothing.
+ *
+ * With LIGHTHOUSE_ALL_PASS_NULL=1 (ROADMAP C41) the replays this trigger asks for
+ * are scored with C18's `allPassBinaryNull`, so a job whose own reference held no
+ * failure is scored on the exact two-level null instead of falling into
+ * `unscoredGroups`. The coarse view is scored as shipped (`replayComparator`).
  */
 
 import type { BrainDecision } from "./brain-adapter.js";
-import { C34_RELATIVE_BURST, type SnapshotPackage, type ShapeTag } from "./snapshot-curator.js";
+import { ALL_PASS_MIN_FAILURES, C34_RELATIVE_BURST, type SnapshotPackage, type ShapeTag } from "./snapshot-curator.js";
 
 /**
  * LIGHTHOUSE_RELATIVE_BURST (ROADMAP C39, opt-in): `"1"` turns on C34's relative failure-burst channel in
@@ -75,6 +80,58 @@ export function describeRelativeBurst(stream: string): RelativeBurstDescription 
  * `compare:test_result:v1#regroup` row (the 30-window reference a 1-hour grouped replay needs).
  */
 export const COARSE_REPLAY_VIEW = "regroup";
+
+/**
+ * LIGHTHOUSE_ALL_PASS_NULL (ROADMAP C41, opt-in): `"1"` scores the automatic grouped replays (`#regroup`)
+ * with C18's `allPassBinaryNull` (`minFailures` 2, C40's exact tail inside). Unset or empty: off, and
+ * nothing changes. Any other value, or a profile other than test-stream (the only one that replays
+ * grouped), is refused at boot.
+ */
+export function parseAllPassNull(raw: string | undefined, profileName: string): boolean {
+  if (raw === undefined || raw === "") return false;
+  if (raw !== "1") {
+    throw new Error(`LIGHTHOUSE_ALL_PASS_NULL must be "1" (C18's fixed minFailures ${ALL_PASS_MIN_FAILURES}) or unset, got "${raw}"`);
+  }
+  if (profileName !== "test-stream") {
+    throw new Error(`LIGHTHOUSE_ALL_PASS_NULL needs LIGHTHOUSE_PROFILE=test-stream (the "${profileName}" profile replays nothing grouped)`);
+  }
+  return true;
+}
+
+/** How the grouped replays' all-pass null is to be read (SSE replay messages, GET /status), ROADMAP C41. */
+export interface AllPassNullDescription {
+  /** The `$Q` view whose replays are scored this way; the coarse view is scored as shipped. */
+  view: string;
+  /** Failures a window needs before a dip against an all-pass reference becomes a tile. */
+  minFailures: number;
+  /** Always true: the all-pass null reads two-valued windows on C40's exact tail at every size. */
+  exactBinaryTail: true;
+  /** Where the line was fixed and confirmed, that this stream was not measured, and what it costs. */
+  basis: string;
+}
+
+export function describeAllPassNull(stream: string): AllPassNullDescription {
+  return {
+    view: COARSE_REPLAY_VIEW,
+    minFailures: ALL_PASS_MIN_FAILURES,
+    exactBinaryTail: true,
+    basis:
+      "C18 fixed this on Prow 2026-08-19…11-15 and confirmed it on Prow 2026-11-16…11-27 (16/16 lines held); " +
+      `not measured on ${stream}. A job whose own reference held no failure is scored on the exact two-level null ` +
+      `instead of being left unscored; a window with fewer than ${ALL_PASS_MIN_FAILURES} failures raises no tile ` +
+      "(named as suppressed). The exact tail (C40) no longer reads 1–2 failures in a window of over 2,000 tests " +
+      "as large, so a one-test regression is caught less often here; one test failing again and again is the " +
+      "persistence announcement's question.",
+  };
+}
+
+/**
+ * The comparator a replayRequest's package is scored with (ROADMAP C41): the grouped replays' own one for
+ * the `#regroup` view when it exists, the live view's for every other view (RuleBrain's RC replays).
+ */
+export function replayComparator<C>(view: string | undefined, live: C, regroup: C | undefined): C {
+  return view === COARSE_REPLAY_VIEW && regroup !== undefined ? regroup : live;
+}
 
 const DOWNWARD_TAGS: ReadonlySet<ShapeTag> = new Set<ShapeTag>(["dip", "step_down"]);
 

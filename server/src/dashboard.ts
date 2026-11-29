@@ -39,7 +39,22 @@ import type { BrainDecision } from "./brain-adapter.js";
 import type { SnapshotPackage } from "./snapshot-curator.js";
 import type { ProwLiveStatus } from "./prow-live.js";
 import type { Announcement, FlakyHistoryDescription } from "./prow-persist.js";
-import type { RelativeBurstDescription } from "./coarse-replay-trigger.js";
+import type { AllPassNullDescription, RelativeBurstDescription } from "./coarse-replay-trigger.js";
+
+/** The grouped replays scored on the all-pass null so far (ROADMAP C41), as GET /status names them. */
+export interface AllPassNullLive {
+  /** Replay packages that carried `allPassNull` (the `#regroup` replays since boot). */
+  replays: number;
+  /** Groups those replays scored only because their reference was all-pass (summed over replays). */
+  scoredGroups: number;
+  /** Windows whose dip was held back for having fewer than `minFailures` failures (summed over replays). */
+  suppressedWindows: number;
+  /** The newest such replay: its span and the groups the all-pass null read. Null until one has run. */
+  last: {
+    spanMs: { start: number; end: number } | undefined;
+    units: Array<{ group?: string; referenceEvents: number; scoredWindows: number; suppressed: Array<{ windowStart: number; failed: number; gateZ: number }> }>;
+  } | null;
+}
 
 /** The live coarse package's relative failure-burst channel (ROADMAP C39), as SSE and GET /status name it. */
 export interface RelativeBurstLive {
@@ -312,6 +327,8 @@ export class DashboardServer {
   private lastRelativeLive: RelativeBurstLive | null = null;
   /** Edge-trigger state for the relative channel's blindness; starts false so only a lapse speaks. */
   private relativeBlind = false;
+  /** Only with `allPassNull` (ROADMAP C41): what the grouped replays' all-pass null has read, for GET /status. */
+  private allPassLive: AllPassNullLive = { replays: 0, scoredGroups: 0, suppressedWindows: 0, last: null };
 
   constructor(
     private readonly generator: MockStreamGenerator,
@@ -370,6 +387,12 @@ export class DashboardServer {
      * then carry `relativeBurst` (with whether the live channel is blind). Absent: both are unchanged.
      */
     private readonly relativeBurst?: RelativeBurstDescription,
+    /**
+     * Only with LIGHTHOUSE_ALL_PASS_NULL (ROADMAP C41): the `#regroup` replays are scored with C18's
+     * all-pass null, and this says how to read it and that the line was not measured on this stream.
+     * Replay messages that carry `allPassNull` and /status then name it. Absent: both are unchanged.
+     */
+    private readonly allPassNull?: AllPassNullDescription,
   ) {}
 
   /** The relative channel's state in one live package, as SSE and /status name it (ROADMAP C39). */
@@ -411,9 +434,31 @@ export class DashboardServer {
    * dashboard can render the "coarse hid this, fine reveals it" contrast.
    */
   broadcastReplay(pkg: SnapshotPackage): void {
+    // C41: counted before the subscriber check, so /status says what was read even with no browser open.
+    const ap = this.allPassNull !== undefined ? pkg.allPassNull : undefined;
+    if (ap !== undefined) {
+      this.allPassLive = {
+        replays: this.allPassLive.replays + 1,
+        scoredGroups: this.allPassLive.scoredGroups + ap.units.length,
+        suppressedWindows: this.allPassLive.suppressedWindows + ap.units.reduce((s, u) => s + u.suppressed.length, 0),
+        last: {
+          spanMs: pkg.spanMs,
+          units: ap.units.map((u) => ({
+            ...(u.group !== undefined ? { group: u.group } : {}),
+            referenceEvents: u.referenceEvents,
+            scoredWindows: u.scoredWindows,
+            suppressed: u.suppressed.map((s) => ({ ...s })),
+          })),
+        },
+      };
+    }
     if (this.decisionSubs.size === 0) return;
     for (const res of this.decisionSubs) {
-      sseWrite(res, { type: "replay_snapshot", ts: pkg.generatedAt, replayPackage: pkg });
+      sseWrite(res, {
+        type: "replay_snapshot", ts: pkg.generatedAt, replayPackage: pkg,
+        // How to read the package's `allPassNull` (ROADMAP C41). Only on replays scored with it.
+        ...(ap !== undefined ? { allPassNull: this.allPassNull } : {}),
+      });
     }
   }
 
@@ -1075,8 +1120,11 @@ export class DashboardServer {
             : this.generator.getCurrentLoad();
       // ROADMAP C39: the relative channel as of the last live package (the tick asks one every second; under
       // ingest the line above just did). `live: null` until a live package has been asked. Absent unless set.
+      const withRelative =
+        this.relativeBurst !== undefined ? { ...status, relativeBurst: { ...this.relativeBurst, live: this.lastRelativeLive } } : status;
+      // ROADMAP C41: how the grouped replays' all-pass null is read, and what it has read since boot. Absent unless set.
       const body = JSON.stringify(
-        this.relativeBurst !== undefined ? { ...status, relativeBurst: { ...this.relativeBurst, live: this.lastRelativeLive } } : status,
+        this.allPassNull !== undefined ? { ...withRelative, allPassNull: { ...this.allPassNull, live: this.allPassLive } } : withRelative,
       );
       jsonHeaders(res);
       res.end(body);

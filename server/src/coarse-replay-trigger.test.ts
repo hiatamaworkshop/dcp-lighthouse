@@ -2,8 +2,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { CoarseReplayTrigger, COARSE_REPLAY_VIEW, describeRelativeBurst, parseRelativeBurst } from "./coarse-replay-trigger.js";
-import { C34_RELATIVE_BURST, type RelativeFailureBurst, type SnapshotPackage } from "./snapshot-curator.js";
+import {
+  CoarseReplayTrigger, COARSE_REPLAY_VIEW, describeAllPassNull, describeRelativeBurst, parseAllPassNull, parseRelativeBurst, replayComparator,
+} from "./coarse-replay-trigger.js";
+import { ALL_PASS_MIN_FAILURES, C34_RELATIVE_BURST, type RelativeFailureBurst, type SnapshotPackage } from "./snapshot-curator.js";
+import type { TestResult } from "./mock-stream-generator.js";
 import { ProwLiveSource, prowEventExtractor } from "./prow-live.js";
 import type { ProwEvent } from "./prow-events.js";
 import { TEST_STREAM_PROFILE } from "./stream-profile.js";
@@ -199,6 +202,17 @@ describe("CoarseReplayTrigger (ROADMAP C24)", () => {
   });
 });
 
+async function withServer<T>(dashboard: DashboardServer, fn: (base: string) => Promise<T>): Promise<T> {
+  const server = dashboard.start({ port: 0 });
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const addr = server.address();
+  try {
+    return await fn(`http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port : 0}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
 // ── ROADMAP C39: C34's relative bursts in the live coarse view ───────────────
 
 function relative(over: Partial<RelativeFailureBurst> = {}): RelativeFailureBurst {
@@ -337,17 +351,6 @@ describe("CoarseReplayTrigger on relative failure bursts (ROADMAP C39)", () => {
     return { registry, buffer, comparator, dashboard, source };
   }
 
-  async function withServer<T>(dashboard: DashboardServer, fn: (base: string) => Promise<T>): Promise<T> {
-    const server = dashboard.start({ port: 0 });
-    await new Promise<void>((resolve) => server.once("listening", resolve));
-    const addr = server.address();
-    try {
-      return await fn(`http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port : 0}`);
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  }
-
   it("end to end: 6 failures in one job over an all-pass reference reach a grouped replay only with the opt-in, which is blind per job (C18)", async () => {
     for (const on of [false, true]) {
       const { registry, buffer, comparator, dashboard, source } = liveChain({ relative: on, hours: 45, burstHour: 40, fails: 6 });
@@ -430,5 +433,248 @@ describe("CoarseReplayTrigger on relative failure bursts (ROADMAP C39)", () => {
       assert.equal(payload.relativeBurst.live.blind, true, "SSE says blind");
       assert.match(payload.relativeBurst.basis, /a blind channel names none and is not quiet/);
     });
+  });
+});
+
+// ── ROADMAP C41: C18's all-pass null on the #regroup replays ─────────────────
+
+describe("the #regroup replays on the all-pass null (ROADMAP C41)", () => {
+  it("parseAllPassNull: unset is off, \"1\" under test-stream is on, anything else is refused at boot", () => {
+    assert.equal(parseAllPassNull(undefined, "mock"), false);
+    assert.equal(parseAllPassNull("", "mock"), false);
+    assert.equal(parseAllPassNull("1", "test-stream"), true);
+    for (const bad of ["0", "true", "yes", "2", " 1"]) {
+      assert.throws(() => parseAllPassNull(bad, "test-stream"), /must be "1"/, bad);
+    }
+    assert.throws(() => parseAllPassNull("1", "mock"), /needs LIGHTHOUSE_PROFILE=test-stream/);
+  });
+
+  it("index.ts refuses a bad LIGHTHOUSE_ALL_PASS_NULL at boot, before it listens", () => {
+    const cases: Array<{ env: Record<string, string>; err: RegExp }> = [
+      { env: { LIGHTHOUSE_PROFILE: "test-stream", LIGHTHOUSE_SOURCE: "ingest", LIGHTHOUSE_ALL_PASS_NULL: "true" }, err: /LIGHTHOUSE_ALL_PASS_NULL must be "1"/ },
+      { env: { LIGHTHOUSE_ALL_PASS_NULL: "1" }, err: /LIGHTHOUSE_ALL_PASS_NULL needs LIGHTHOUSE_PROFILE=test-stream/ },
+    ];
+    for (const c of cases) {
+      const env: Record<string, string | undefined> = { ...process.env, PORT: "0", ...c.env };
+      delete env.NODE_TEST_CONTEXT;
+      for (const k of ["LIGHTHOUSE_INGEST_LOG", "LIGHTHOUSE_INGEST_LOG_KEEP_HOURS", "LIGHTHOUSE_PERSIST_HISTORY", "LIGHTHOUSE_RELATIVE_BURST"]) delete env[k];
+      if (c.env.LIGHTHOUSE_PROFILE === undefined) delete env.LIGHTHOUSE_PROFILE;
+      if (c.env.LIGHTHOUSE_SOURCE === undefined) delete env.LIGHTHOUSE_SOURCE;
+      const r = spawnSync(process.execPath, [join(import.meta.dirname, "index.js")], { env, encoding: "utf8", timeout: 20_000 });
+      assert.notEqual(r.status, 0, `exits non-zero for ${JSON.stringify(c.env)}`);
+      assert.equal(r.signal, null, "refused at boot, not killed by the timeout");
+      assert.match(r.stderr, c.err);
+      assert.doesNotMatch(r.stdout, /listening on/);
+    }
+  });
+
+  it("describeAllPassNull carries C18's line, names the view and says this stream was not measured", () => {
+    const d = describeAllPassNull("the ingested build stream");
+    assert.equal(d.view, COARSE_REPLAY_VIEW);
+    assert.equal(d.minFailures, ALL_PASS_MIN_FAILURES);
+    assert.equal(d.exactBinaryTail, true);
+    assert.match(d.basis, /Prow 2026-08-19…11-15/);
+    assert.match(d.basis, /16\/16/);
+    assert.match(d.basis, /not measured on the ingested build stream/);
+    assert.match(d.basis, /one-test regression is caught less often/);
+  });
+
+  it("replayComparator: only the #regroup view gets the grouped replays' comparator", () => {
+    const live = { name: "live" };
+    const regroup = { name: "regroup" };
+    assert.equal(replayComparator(COARSE_REPLAY_VIEW, live, regroup), regroup);
+    assert.equal(replayComparator("fine", live, regroup), live, "RuleBrain's RC replays stay on the live comparator");
+    assert.equal(replayComparator(undefined, live, regroup), live);
+    assert.equal(replayComparator(COARSE_REPLAY_VIEW, live, undefined), live, "unset: every replay as before");
+  });
+
+  /**
+   * index.ts's chain for test-stream with C39's relative channel on (so a few failures reach a replay),
+   * and the #regroup replays scored on the all-pass null when `allPass`. Three hourly jobs, all pass,
+   * except what `at` says for hour `burstHour`.
+   */
+  function regroupChain(opts: {
+    allPass: boolean;
+    hours: number;
+    burstHour: number;
+    at: Record<string, { tests?: number; results: (k: number) => TestResult }>;
+  }) {
+    const profile = TEST_STREAM_PROFILE;
+    const registry = new QRegistry();
+    registry.set("observe:test_result:v1#coarse", { ...profile.coarse });
+    registry.set("compare:test_result:v1#coarse", { ...profile.coarseCompare });
+    registry.set(`compare:test_result:v1#${COARSE_REPLAY_VIEW}`, { ...profile.coarseCompare });
+    const buffer = new RetentionBuffer<TestEvent>(prowEventExtractor, { retentionWindowMs: profile.retentionMs });
+    const history = new WindowHistory(buffer, { maxHistoryMs: profile.historyMs });
+    history.track(registry.getObserve("test_result:v1", "coarse") ?? {});
+    const liveOptions = {
+      spikeZThreshold: 2.0, includeBaseline: true, sensitivityPower: 0.8, volumeChannel: true,
+      ...(profile.failureBurstAt !== undefined ? { failureCount: profile.failureBurstAt } : {}),
+      relativeFailureBurst: true,
+    };
+    const comparator = new Comparator(liveOptions, history);
+    const regroup = opts.allPass ? new Comparator({ ...liveOptions, allPassBinaryNull: true }, history) : undefined;
+    const overlay = new ObservationOverlay(registry);
+    overlay.add("coarse", "test_result:v1", { view: "coarse" });
+    const generator = { getCurrentLoad: () => ({ eventsPerSec: 0, running: false, activeScenario: null }) };
+    const dashboard = new DashboardServer(
+      generator as never, null as never, { reset: () => {} } as never, registry, comparator, overlay, buffer,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, describeRelativeBurst("the test stream"),
+      opts.allPass ? describeAllPassNull("the test stream") : undefined,
+    );
+    const events: ProwEvent[] = [];
+    for (let h = 0; h < opts.hours; h++) {
+      for (const job of ["ci-unit", "ci-integration", "ci-e2e"]) {
+        const spec = h === opts.burstHour ? opts.at[job] : undefined;
+        const tests = spec?.tests ?? 150;
+        for (let k = 0; k < tests; k++) {
+          events.push({
+            $schema: "test_result:v1", ts: T0 + h * HOUR + k * 10, testId: `${job}::t${k}`, agentId: job, areas: [],
+            result: spec !== undefined ? spec.results(k) : "pass", duration: 1, weight: 1, commitHash: `c${h}`, area: "sig-api", buildId: `${job}-${h}`,
+          });
+        }
+      }
+    }
+    events.sort((a, b) => a.ts - b.ts);
+    const source = new ProwLiveSource({ events, fromMs: T0, toMs: T0 + opts.hours * HOUR, speed: 1, startedAtMs: 0 });
+
+    /** The #regroup replay index.ts would run for hour `h`, asked directly (after `run`, which feeds the buffer). */
+    const replayHour = (h: number): SnapshotPackage => {
+      const lens = { window_ms: HOUR, align: "epoch" as const, group_by: ["agentId"] };
+      return replayComparator(COARSE_REPLAY_VIEW, comparator, regroup)
+        .compare(buffer, lens, registry.getCompare("test_result:v1", COARSE_REPLAY_VIEW) ?? {}, { fromTs: T0 + h * HOUR, toTs: T0 + (h + 1) * HOUR - 1 });
+    };
+    /** Plays the stream as index.ts's tick does: live package → trigger → replay on the comparator for its view. */
+    const run = (): { live: SnapshotPackage[]; replayed: SnapshotPackage[] } => {
+      const trigger = new CoarseReplayTrigger({ groupBy: ["agentId"] });
+      const live: SnapshotPackage[] = [];
+      const replayed: SnapshotPackage[] = [];
+      for (let h = 3; h < opts.hours; h++) {
+        const t = T0 + h * HOUR;
+        source.advanceTo(t, (e) => buffer.observe(e, "test_result:v1"));
+        const pkg = dashboard.livePackage(t)!;
+        live.push(pkg);
+        for (const d of trigger.evaluate(pkg)) {
+          const p = d.qProposal!.params as Record<string, unknown> & { fromTs: number; toTs: number };
+          const { fromTs, toTs, ...lens } = p;
+          registry.set(d.qProposal!.scope, p as never);
+          const scope = parseScope(d.qProposal!.scope);
+          const r = replayComparator(scope.view, comparator, regroup)
+            .compare(buffer, lens, registry.getCompare(scope.target, scope.view) ?? {}, { fromTs, toTs });
+          replayed.push(r);
+          dashboard.broadcastReplay(r);
+        }
+      }
+      return { live, replayed };
+    };
+    return { dashboard, run, replayHour };
+  }
+
+  /** A package without its wall-clock stamp, for byte comparisons. */
+  const unstamped = (p: SnapshotPackage): Omit<SnapshotPackage, "generatedAt"> => {
+    const { generatedAt: _g, ...rest } = p;
+    return rest;
+  };
+
+  const SIX_IN_E2E = { "ci-e2e": { results: (k: number): TestResult => (k < 6 ? "fail" : "pass") } };
+
+  it("end to end: 6 failures in one job over an all-pass reference are attributed to it, and the coarse view is unchanged", async () => {
+    const offChain = regroupChain({ allPass: false, hours: 45, burstHour: 40, at: SIX_IN_E2E });
+    const off = offChain.run();
+    await withServer(offChain.dashboard, async (base) => {
+      const st = (await (await fetch(`${base}/status`)).json()) as Record<string, unknown>;
+      assert.equal("allPassNull" in st, false, "unset: /status carries no allPassNull");
+      const ac = new AbortController();
+      const res = await fetch(`${base}/events/decisions`, { signal: ac.signal });
+      const reader = res.body!.getReader();
+      await new Promise((r2) => setTimeout(r2, 20));
+      offChain.dashboard.broadcastReplay(off.replayed[0]!);
+      const text = new TextDecoder().decode((await reader.read()).value);
+      ac.abort();
+      const msg = JSON.parse(text.split("\n\n")[0]!.replace(/^data: /, "")) as Record<string, unknown>;
+      assert.deepEqual(Object.keys(msg).sort(), ["replayPackage", "ts", "type"], "unset: the replay message is as before");
+    });
+    const chain = regroupChain({ allPass: true, hours: 45, burstHour: 40, at: SIX_IN_E2E });
+    const on = chain.run();
+
+    // The live coarse packages are the shipped ones: the opt-in only reaches the #regroup replays.
+    assert.deepEqual(on.live.map(unstamped), off.live.map(unstamped), "live coarse packages are identical with and without the opt-in");
+    assert.equal(on.live.some((p) => "allPassNull" in p), false);
+
+    assert.equal(off.replayed.length, 1);
+    assert.deepEqual([...(off.replayed[0]!.unscoredGroups ?? [])].sort(), ["ci-e2e", "ci-integration", "ci-unit"], "unset: blind per job (C39)");
+    assert.equal("allPassNull" in off.replayed[0]!, false);
+
+    assert.equal(on.replayed.length, 1, "the same one window is replayed");
+    const r = on.replayed[0]!;
+    assert.equal(r.spanMs?.start, T0 + 40 * HOUR);
+    assert.equal(r.referenceUsable, true);
+    assert.deepEqual(r.unscoredGroups ?? [], [], "no job is left unscored");
+    const dips = r.tiles.filter((t) => t.shapeTag === "dip" || t.shapeTag === "step_down").map((t) => t.group);
+    assert.deepEqual(dips, ["ci-e2e"], "attributed to the failing job only");
+    assert.equal(r.allPassNull?.minFailures, ALL_PASS_MIN_FAILURES);
+    assert.deepEqual(r.allPassNull?.units.map((u) => u.group).sort(), ["ci-e2e", "ci-integration", "ci-unit"]);
+    assert.ok(r.allPassNull!.units.every((u) => u.suppressed.length === 0 && u.referenceEvents === 30 * 150));
+    assert.equal(r.selection.exactBinaryTail, true, "C40's exact tail is on inside");
+
+    await withServer(chain.dashboard, async (base) => {
+      const st = (await (await fetch(`${base}/status`)).json()) as {
+        allPassNull?: { view: string; minFailures: number; basis: string; live: { replays: number; scoredGroups: number; suppressedWindows: number; last: { spanMs: { start: number }; units: Array<{ group: string }> } | null } };
+      };
+      assert.ok(st.allPassNull, "/status names the all-pass null");
+      assert.equal(st.allPassNull.view, COARSE_REPLAY_VIEW);
+      assert.match(st.allPassNull.basis, /not measured on the test stream/);
+      assert.deepEqual(
+        { replays: st.allPassNull.live.replays, scoredGroups: st.allPassNull.live.scoredGroups, suppressedWindows: st.allPassNull.live.suppressedWindows },
+        { replays: 1, scoredGroups: 3, suppressedWindows: 0 },
+      );
+      assert.equal(st.allPassNull.live.last?.spanMs.start, T0 + 40 * HOUR);
+
+      // The replay message says how to read the package's allPassNull.
+      const ac = new AbortController();
+      const res = await fetch(`${base}/events/decisions`, { signal: ac.signal });
+      const reader = res.body!.getReader();
+      await new Promise((r2) => setTimeout(r2, 20));
+      chain.dashboard.broadcastReplay(r);
+      const text = new TextDecoder().decode((await reader.read()).value);
+      ac.abort();
+      const msg = JSON.parse(text.split("\n\n")[0]!.replace(/^data: /, "")) as { type: string; allPassNull?: { basis: string }; replayPackage: SnapshotPackage };
+      assert.equal(msg.type, "replay_snapshot");
+      assert.match(msg.allPassNull?.basis ?? "", /fixed this on Prow/);
+      assert.deepEqual(msg.replayPackage.allPassNull?.units.length, 3);
+    });
+  });
+
+  it("a lone failure in a thin window is held back (minFailures) and named, not raised as a tile", () => {
+    // Hour 40: ci-e2e 6 of 150 fail; ci-unit runs only 20 tests, 1 of them fails. Against 4,500 passes a
+    // window of 20 with 1 failure clears the gate, but it is under minFailures 2.
+    const { run } = regroupChain({
+      allPass: true, hours: 45, burstHour: 40,
+      at: { ...SIX_IN_E2E, "ci-unit": { tests: 20, results: (k) => (k === 0 ? "fail" : "pass") } },
+    });
+    const { replayed } = run();
+    assert.equal(replayed.length, 1);
+    const r = replayed[0]!;
+    const dips = r.tiles.filter((t) => t.shapeTag === "dip" || t.shapeTag === "step_down").map((t) => t.group);
+    assert.deepEqual(dips, ["ci-e2e"], "the lone failure raises no tile");
+    const unit = r.allPassNull!.units.find((u) => u.group === "ci-unit")!;
+    assert.equal(unit.suppressed.length, 1, "it is named as suppressed");
+    assert.equal(unit.suppressed[0]!.failed, 1);
+    assert.equal(unit.suppressed[0]!.windowStart, T0 + 40 * HOUR);
+    assert.ok(unit.suppressed[0]!.gateZ < -r.selection.effectiveZThreshold, "the gate did fire on it");
+  });
+
+  it("a job whose window is not pass/fail ({0,1}) stays blind even with the opt-in", () => {
+    // A flaky result reads as 0.5: the exact two-level null makes no claim about it. The coarse view does not
+    // fire on such a window here, so the #regroup replay is asked directly, as the trigger would have asked it.
+    const { run, replayHour } = regroupChain({
+      allPass: true, hours: 45, burstHour: 40,
+      at: { ...SIX_IN_E2E, "ci-unit": { results: (k) => (k === 0 ? "flaky" : "pass") } },
+    });
+    run();
+    const r = replayHour(40);
+    assert.deepEqual([...(r.unscoredGroups ?? [])], ["ci-unit"], "the flaky job is still unscored, and says so");
+    assert.deepEqual(r.allPassNull?.units.map((u) => u.group).sort(), ["ci-e2e", "ci-integration"]);
+    assert.ok(r.tiles.some((t) => t.group === "ci-e2e" && t.shapeTag === "dip"));
   });
 });

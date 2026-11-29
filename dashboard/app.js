@@ -32,7 +32,7 @@ function connect() {
     try {
       const data = JSON.parse(e.data);
       if (data.type === "replay_snapshot") {
-        renderReplayTiles(data.replayPackage);
+        renderReplayTiles(data.replayPackage, data.allPassNull);
       } else {
         renderDecisions(data);
       }
@@ -301,10 +301,23 @@ function renderTiles(pkg) {
 
 // ── Replay tiles (fine-window re-observation, ROADMAP L2-3) ─────────────────
 
-function renderReplayTiles(pkg) {
+// `allPassNull` (C41) is the message's description, present only on #regroup replays scored on C18's
+// all-pass null; the package's own `allPassNull` names the groups it read and the dips it held back.
+function allPassText(pkg, desc) {
+  const ap = pkg && pkg.allPassNull;
+  if (!desc || !ap) return "";
+  if (ap.units.length === 0) return " · all-pass null: no group needed it";
+  const groups = ap.units.map((u) => u.group ?? "(all)").join(", ");
+  const held = ap.units.reduce((s, u) => s + u.suppressed.length, 0);
+  return ` · all-pass null scored ${groups}` +
+    (held > 0 ? ` (${held} window(s) under ${ap.minFailures} failures held back)` : "") +
+    " — line fixed on Prow, not measured on this stream";
+}
+
+function renderReplayTiles(pkg, allPassDesc) {
   renderVolume("replay-volume-note", "replay-volume", pkg);
   renderFailures("replay-failures-note", "replay-failures", pkg);
-  document.getElementById("replay-reach").textContent = reachText(pkg);
+  document.getElementById("replay-reach").textContent = reachText(pkg) + allPassText(pkg, allPassDesc);
   const el = document.getElementById("replay-tiles");
   if (!pkg || !pkg.tiles || pkg.tiles.length === 0) {
     el.innerHTML = '<span style="color:var(--muted);font-size:11px">Replay produced no tiles.</span>';
