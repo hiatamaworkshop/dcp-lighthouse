@@ -331,8 +331,43 @@ export interface SnapshotPackage {
    * count without changing the rate gate or `failures` (ROADMAP C34).
    */
   relativeFailures?: RelativeFailureBurst;
+  /**
+   * Present only with `CurationOptions.allPassBinaryNull` (ROADMAP C18): the
+   * scoring units whose reference held no failure at all and were scored on the
+   * exact two-level null anyway, and what that null left out. Present (with
+   * `units` possibly empty) whenever the option is on, so "no unit needed it"
+   * reads differently from "the option was off".
+   */
+  allPassNull?: AllPassNullReport;
   /** The curated tiles, sorted by regionStart ascending. */
   tiles: SnapshotTile[];
+}
+
+/** SnapshotPackage.allPassNull. */
+export interface AllPassNullReport {
+  /** Failures a window needs before a dip against an all-pass reference becomes a tile. */
+  minFailures: number;
+  units: AllPassUnit[];
+}
+
+/** One scoring unit scored against an all-pass reference (SnapshotPackage.allPassNull). */
+export interface AllPassUnit {
+  /** Group label when the lens was grouped; absent for the ungrouped population. */
+  group?: string;
+  /** Reference events pooled — every one of them a pass. */
+  referenceEvents: number;
+  /** Windows of this unit that were scored. */
+  scoredWindows: number;
+  /**
+   * Windows the gate fired a dip on but that held fewer than `minFailures`
+   * failures, so no tile was raised. Their scores stay in `windowScores`.
+   */
+  suppressed: { windowStart: number; failed: number; gateZ: number }[];
+  /**
+   * Always false: against an all-pass reference a step is not tested (its
+   * error has no variance to come from); the windows' own dips stand for it.
+   */
+  stepsTested: false;
 }
 
 /** One observed window's failures (SnapshotPackage.failures). */
@@ -806,6 +841,40 @@ export interface CurationOptions {
    * data is unchanged. The package says so in `selection.exactBinaryTail`.
    */
   exactBinaryTail?: boolean;
+  /**
+   * Opt-in (ROADMAP C18): score pass/fail windows against a reference that holds
+   * no failure at all. Absent / `false` (default): such a reference has zero
+   * variance, is not usable (`isReferenceUsable`), and the package — or the
+   * group, in `unscoredGroups` — says it was blind; the package is byte-identical
+   * to one built before the option existed. `true` uses `minFailures: 2`.
+   *
+   * Why: on a test stream "nothing failed for 30 hours" is the ordinary state of
+   * a job, and a grouped replay (`#regroup`) was blind to 16–19% of the Prow
+   * unit and integration windows for exactly that reason (ROADMAP_BRIEF.md
+   * 2026-11-28 (9)). A homogeneous reference does not mean a failure rate of
+   * zero, but the exact two-level null does not need a sample variance: the
+   * window's failure count is beta-binomial under the reference's Jeffreys
+   * posterior, Beta(failures + ½, passes + ½), the same null the gate already
+   * reads whenever the reference held a failure — so 0 and 1 reference failures
+   * sit on one monotone yardstick. This turns on `exactBinaryTail` inside.
+   *
+   * Only where the data says it is pass/fail: the unit's reference is unweighted,
+   * every value is 1 (its variance is 0, its mean 1, `effectiveN ≥
+   * MIN_VALID_COUNT`), and every observed window of the unit is unweighted with
+   * values in {0, 1}. Anything else stays blind as before. Against such a
+   * reference:
+   *   - a dip with fewer than `minFailures` failures raises no tile (a lone
+   *     flaky failure against a long all-pass reference clears the gate; one
+   *     test failing again and again is PersistenceDetector's question). Its
+   *     score stays in `windowScores`, and `allPassNull.units[].suppressed`
+   *     names the window;
+   *   - a spike cannot happen (nothing is above all-pass) and is reported as an
+   *     unreachable tail; the dip's reach is judged at "every event failed";
+   *   - steps are not tested (`stepsTested: false`): the windows' dips stand for them;
+   *   - `z` (and a tile's `magnitude`) is the exact tail's equivalent normal z,
+   *     the same number as `gateZ`, since the raw z would divide by zero.
+   */
+  allPassBinaryNull?: boolean | { minFailures?: number };
 }
 
 /** CurationOptions.nullModel's values — also what $Q[compare]'s `null_model` names. */
@@ -835,11 +904,26 @@ export interface CurationContext {
 
 // ── SnapshotCurator ─────────────────────────────────────────────────────────
 
+/** CurationOptions.allPassBinaryNull's default `minFailures`. */
+export const ALL_PASS_MIN_FAILURES = 2;
+
 export class SnapshotCurator {
-  private readonly opts: Required<CurationOptions>;
+  private readonly opts: Required<Omit<CurationOptions, "allPassBinaryNull">>;
   private readonly relativeBurst: Required<RelativeFailureBurstOptions> | null;
+  /** CurationOptions.allPassBinaryNull resolved; null = off. */
+  private readonly allPass: { minFailures: number } | null;
 
   constructor(opts: CurationOptions = {}) {
+    const ap = opts.allPassBinaryNull;
+    if (ap === undefined || ap === false) {
+      this.allPass = null;
+    } else {
+      const minFailures = ap === true ? ALL_PASS_MIN_FAILURES : ap.minFailures ?? ALL_PASS_MIN_FAILURES;
+      if (!(Number.isInteger(minFailures) && minFailures >= 1)) {
+        throw new RangeError(`allPassBinaryNull.minFailures must be a positive integer, got ${minFailures}`);
+      }
+      this.allPass = { minFailures };
+    }
     this.opts = {
       spikeZThreshold: opts.spikeZThreshold ?? 2.0,
       stepThreshold: opts.stepThreshold ?? 0.3,
@@ -854,7 +938,8 @@ export class SnapshotCurator {
       volumeChannel: opts.volumeChannel ?? false,
       failureCount: opts.failureCount ?? 0,
       relativeFailureBurst: opts.relativeFailureBurst ?? false,
-      exactBinaryTail: opts.exactBinaryTail ?? false,
+      // C18 reads the all-pass reference on the exact tail at every size.
+      exactBinaryTail: (opts.exactBinaryTail ?? false) || this.allPass !== null,
     };
     const fc = opts.failureCount;
     if (fc !== undefined && !(Number.isInteger(fc) && fc >= 1)) {
@@ -997,7 +1082,11 @@ export class SnapshotCurator {
     // makes every deviation infinitely significant precisely when the estimate
     // is least trustworthy. The scoring loop already declined to score these
     // windows; only the flag disagreed.
-    const referenceUsable = isReferenceUsable(refStats);
+    // Under allPassBinaryNull (C18) an all-pass pass/fail reference is a
+    // yardstick too — the same predicate, asked with the windows it needs.
+    const allPassOn = this.allPass !== null;
+    const referenceUsable =
+      referenceYardstick(refStats, allPassOn ? { reference: reference.windows, observation: windows } : undefined) !== null;
     const globalStats = {
       mean: refStats.mean,
       stdDev: referenceUsable ? Math.sqrt(refStats.variance) : 0,
@@ -1013,7 +1102,8 @@ export class SnapshotCurator {
     // Grouped: one unit per observed group, each against the SAME group in the
     // reference — paired by label, which is why applyLens puts every group on a
     // shared grid and sorts groups deterministically.
-    const { units, unscoredGroups } = buildScoringUnits(observation, reference, refStats);
+    const { units, unscoredGroups } = buildScoringUnits(observation, reference, refStats, allPassOn);
+    const allPassUnits: AllPassUnit[] | undefined = allPassOn ? [] : undefined;
     const overdispersed = this.opts.nullModel === "overdispersed";
     if (overdispersed) {
       for (const unit of units) unit.ref = { ...unit.ref, ...betweenWindowVariance(unit.refWindows) };
@@ -1065,9 +1155,21 @@ export class SnapshotCurator {
       // — the correction belongs to the tail probability, not to the effect
       // size Brain reads.
       const lattice = detectLattice(unit.windows, unit.refWindows);
-      const model = categoricalModel(unit.windows, unit.refWindows, unit.ref, this.opts.exactBinaryTail);
+      const model = categoricalModel(unit.windows, unit.refWindows, unit.ref, this.opts.exactBinaryTail, unit.allPass === true);
+      // C18: an all-pass unit is scored on the exact two-level tail only.
+      const allPass = unit.allPass === true && model !== null ? this.allPass : null;
+      const allPassUnit: AllPassUnit | undefined = allPass !== null
+        ? {
+            ...(unit.group !== undefined ? { group: unit.group } : {}),
+            referenceEvents: unit.ref.count,
+            scoredWindows: 0,
+            suppressed: [],
+            stepsTested: false,
+          }
+        : undefined;
+      if (allPassUnit !== undefined) allPassUnits!.push(allPassUnit);
 
-      collectUnreachableTails(unit, effectiveZThreshold, lattice, model, unreachableTails, (w) => refFor(unit, w));
+      collectUnreachableTails(unit, effectiveZThreshold, lattice, model, unreachableTails, (w) => refFor(unit, w), allPass?.minFailures);
 
       // Under "variogram", each spike/dip says how its volume compares with the
       // reference's typical window (SnapshotTile.volumeRatio).
@@ -1087,12 +1189,15 @@ export class SnapshotCurator {
         if (!isScorable(w)) continue;
         const wref = refFor(unit, w);
         const se = comparisonSE(w, wref);
-        if (!(se > 0)) continue;
-        const z = (w.mean - unit.ref.mean) / se;
+        // An all-pass reference has se = 0; its gate is the exact tail, which
+        // needs none, and its reported z is that tail's (the raw one is ±∞ or 0/0).
+        if (!(se > 0) && allPass === null) continue;
         const gated = gate(w, wref, se, lattice, model);
+        const z = allPass !== null ? gated : (w.mean - unit.ref.mean) / se;
+        if (allPassUnit !== undefined) allPassUnit.scoredWindows++;
         let mde: WindowScore["mde"];
         if (sensitivityUnits !== undefined) {
-          const m = windowMde(w, wref, se, effectiveZThreshold, lattice, model, power);
+          const m = windowMde(w, wref, se, effectiveZThreshold, lattice, model, power, allPass?.minFailures ?? 0);
           mde = { dip: m.dip, spike: m.spike };
           if (m.exact) mdes.exact++;
           if (mde.dip === null) mdes.dipOut++;
@@ -1125,15 +1230,25 @@ export class SnapshotCurator {
             ...(v.volumeRatio !== undefined ? { volumeRatio: v.volumeRatio } : {}),
           });
         } else if (gated <= -effectiveZThreshold) {
+          // C18: against an all-pass reference, fewer than minFailures failures
+          // raise no tile; the window is named instead (its score is kept above).
+          const failed = allPass !== null ? Math.round(w.count * (1 - w.mean)) : 0;
+          if (allPass !== null && failed < allPass.minFailures) {
+            allPassUnit!.suppressed.push({ windowStart: w.windowStart, failed, gateZ: gated });
+            continue;
+          }
           gatedDir.set(w, -1);
           const v = volume(w);
+          const against = allPass !== null
+            ? ` ${failed} of ${w.count} failed against an all-pass reference of ${unit.ref.count} (exact beta-binomial null; σ is its equivalent normal z).`
+            : "";
           tiles.push({
             label: `${tag}dip at t=${w.windowStart} (${w.mean.toFixed(3)} vs baseline ${unit.ref.mean.toFixed(3)})`,
             shapeTag: "dip",
             regionStart: w.windowStart,
             regionEnd: w.windowEnd,
             windows: [w],
-            description: `Window mean ${w.mean.toFixed(3)} is ${Math.abs(z).toFixed(1)}σ below the reference baseline (${unit.ref.mean.toFixed(3)})${inGroup}. Count: ${w.count}.${v.note}`,
+            description: `Window mean ${w.mean.toFixed(3)} is ${Math.abs(z).toFixed(1)}σ below the reference baseline (${unit.ref.mean.toFixed(3)})${inGroup}. Count: ${w.count}.${against}${v.note}`,
             magnitude: Math.abs(z),
             ...(unit.group !== undefined ? { group: unit.group } : {}),
             ...(v.volumeRatio !== undefined ? { volumeRatio: v.volumeRatio } : {}),
@@ -1169,12 +1284,19 @@ export class SnapshotCurator {
       // ratio rule picked out of the data, which no family count bounds — 1 s
       // windows put 2.6–3.4% of real-data packages over design on steps alone,
       // and a longer history did not cure it (2026-10-14 (5)).
-      tiles.push(
-        ...detectSteps(
-          unit.windows, unit.ref, this.opts.stepThreshold, this.opts.stepWindowCount, effectiveZThreshold, unit.group,
-          unit.latent === undefined ? undefined : { latent: unit.latent, gatedDir },
-        ),
-      );
+      //
+      // Against an all-pass reference (C18) there is no step test: the run's
+      // error would have to come from a variance the reference does not have.
+      // detectSteps' own guard would return nothing here anyway; skipping it
+      // is said in `allPassNull.units[].stepsTested`.
+      if (allPass === null) {
+        tiles.push(
+          ...detectSteps(
+            unit.windows, unit.ref, this.opts.stepThreshold, this.opts.stepWindowCount, effectiveZThreshold, unit.group,
+            unit.latent === undefined ? undefined : { latent: unit.latent, gatedDir },
+          ),
+        );
+      }
 
       // ── 3. Gaps ────────────────────────────────────────────────
       // Per unit, so that a single group falling silent is visible. On a
@@ -1287,6 +1409,7 @@ export class SnapshotCurator {
       ...(volume !== undefined ? { volume } : {}),
       ...(failures !== undefined ? { failures } : {}),
       ...(relativeFailures !== undefined ? { relativeFailures } : {}),
+      ...(allPassUnits !== undefined ? { allPassNull: { minFailures: this.allPass!.minFailures, units: allPassUnits } } : {}),
       tiles: capped,
     };
   }
@@ -1466,11 +1589,13 @@ function windowMde(
   lattice: Lattice | null,
   model: CategoricalModel | null,
   power: number,
+  /** C18: against an all-pass reference a dip needs this many failures to become a tile (0 = no such rule). */
+  minFailures = 0,
 ): { dip: number | null; spike: number | null; exact: boolean } {
   // exactZ's own conditions for reading the exact tail, without its O(n²) work on three levels.
   const exactPath = model !== null && w.count > 0 && (w.count <= EXACT_MAX_COUNT || model.binaryTail === true) && levelCounts(w, model.min, model.step, model.levels) !== null;
   if (exactPath && model!.levels === 2) {
-    return { dip: exactWindowMde(w, ref, zGate, model!, power, -1), spike: exactWindowMde(w, ref, zGate, model!, power, 1), exact: true };
+    return { dip: exactWindowMde(w, ref, zGate, model!, power, -1, minFailures), spike: exactWindowMde(w, ref, zGate, model!, power, 1), exact: true };
   }
   return {
     dip: normalWindowMde(w, ref, se, zGate, lattice, model, exactPath, power, -1),
@@ -1547,7 +1672,11 @@ function normalWindowMde(
  * direction at this window's size, or cannot reach `power` before the share
  * runs into 0 or 1.
  */
-function exactWindowMde(w: WindowStat, ref: RefStats, zGate: number, model: CategoricalModel, power: number, dir: 1 | -1): number | null {
+function exactWindowMde(
+  w: WindowStat, ref: RefStats, zGate: number, model: CategoricalModel, power: number, dir: 1 | -1,
+  /** C18: a dip also needs at least this many lower-level (failed) events, so the critical count is capped at n − minFailures. */
+  minFailures = 0,
+): number | null {
   const n = w.count;
   const { min, step } = model;
   const atCount = (c: number): WindowStat => ({
@@ -1575,7 +1704,8 @@ function exactWindowMde(w: WindowStat, ref: RefStats, zGate: number, model: Cate
         else hi = mid;
       }
     }
-    crit = lo;
+    crit = Math.min(lo, n - minFailures);
+    if (crit < 0) return null;
   } else {
     if (!(gated(n) >= zGate)) return null;
     let lo = 0;
@@ -1664,6 +1794,8 @@ interface ScoringUnit {
   refWindows: WindowStat[];
   /** Under `nullModel: "variogram"`: the latent process the unit's gate reads (latentModel). */
   latent?: LatentModel;
+  /** CurationOptions.allPassBinaryNull: the reference is all-pass pass/fail data (referenceYardstick). */
+  allPass?: true;
 }
 
 /**
@@ -1680,11 +1812,21 @@ function buildScoringUnits(
   observation: LensResult,
   reference: LensResult,
   packageRef: RefStats,
+  /** CurationOptions.allPassBinaryNull: also accept an all-pass pass/fail reference (referenceYardstick). */
+  allPassBinary = false,
 ): { units: ScoringUnit[]; unscoredGroups: string[] } {
+  const yardstick = (ref: RefStats, refWindows: readonly WindowStat[], obsWindows: readonly WindowStat[]) =>
+    referenceYardstick(ref, allPassBinary ? { reference: refWindows, observation: obsWindows } : undefined);
   const obsGroups = observation.groups;
   if (obsGroups === undefined || obsGroups.length === 0) {
+    // The ungrouped unit is always built: a reference that cannot ground it is
+    // said by the package-level flag, and the scoring loop skips every window.
+    const kind = yardstick(packageRef, reference.windows, observation.windows);
     return {
-      units: [{ windows: observation.windows, ref: packageRef, refWindows: reference.windows }],
+      units: [{
+        windows: observation.windows, ref: packageRef, refWindows: reference.windows,
+        ...(kind === "allPassBinary" ? { allPass: true as const } : {}),
+      }],
       unscoredGroups: [],
     };
   }
@@ -1698,14 +1840,18 @@ function buildScoringUnits(
   for (const g of obsGroups) {
     const refGroup = refByLabel.get(g.label);
     const ref = refGroup !== undefined ? poolStats(refGroup.windows) : undefined;
-    // Same usability test the package applies (isReferenceUsable) — a group
+    // Same usability test the package applies (referenceYardstick) — a group
     // whose own reference pool cannot ground a comparison is unscored, not
     // silently scored against nothing.
-    if (refGroup === undefined || ref === undefined || !isReferenceUsable(ref)) {
+    const kind = refGroup === undefined || ref === undefined ? null : yardstick(ref, refGroup.windows, g.windows);
+    if (kind === null) {
       unscoredGroups.push(g.label);
       continue;
     }
-    units.push({ group: g.label, windows: g.windows, ref, refWindows: refGroup.windows });
+    units.push({
+      group: g.label, windows: g.windows, ref: ref!, refWindows: refGroup!.windows,
+      ...(kind === "allPassBinary" ? { allPass: true as const } : {}),
+    });
   }
 
   return { units, unscoredGroups };
@@ -2197,7 +2343,42 @@ export function poolStats(windows: WindowStat[]): RefStats {
  * observation side.
  */
 export function isReferenceUsable(ref: RefStats): boolean {
-  return ref.effectiveN >= MIN_VALID_COUNT && Number.isFinite(ref.variance) && ref.variance > 0;
+  return referenceYardstick(ref) !== null;
+}
+
+/**
+ * The one usability predicate (isReferenceUsable is it without the windows),
+ * saying WHICH yardstick a reference offers:
+ *
+ *   - "variance": effectiveN ≥ MIN_VALID_COUNT and a finite, positive pooled
+ *     variance — every reference usable before C18.
+ *   - "allPassBinary": only when `binary` is given (CurationOptions.allPassBinaryNull,
+ *     ROADMAP C18) — the reference is pass/fail data that never failed: unweighted,
+ *     effectiveN ≥ MIN_VALID_COUNT, variance exactly 0, mean exactly 1, and every
+ *     window (reference and observation) unweighted with values in {0, 1}. Such a
+ *     reference grounds the exact two-level null (exactZ under the Jeffreys
+ *     posterior), which needs no sample variance; nothing else does, so the
+ *     normal path still treats it as blind.
+ *   - null: no yardstick (blind).
+ *
+ * The observation's windows are part of the test because the exact null is a
+ * statement about the window's failure COUNT: a window that is weighted or holds
+ * a value other than 0 or 1 has none, and would otherwise be skipped silently.
+ * The scoring units, the package flag, the scoring loop (through the unit), the
+ * unreachable tails, the sensitivity and the step guard all read this.
+ */
+export function referenceYardstick(
+  ref: RefStats,
+  binary?: { reference: readonly WindowStat[]; observation: readonly WindowStat[] },
+): "variance" | "allPassBinary" | null {
+  if (!(ref.effectiveN >= MIN_VALID_COUNT) || !Number.isFinite(ref.variance)) return null;
+  if (ref.variance > 0) return "variance";
+  if (binary === undefined || ref.variance !== 0 || ref.mean !== 1) return null;
+  const isBinary = (w: WindowStat): boolean =>
+    w.count === 0 || (w.weights === undefined && w.range !== undefined && w.range.min >= 0 && w.range.max <= 1 && windowFailureCount(w) !== null);
+  if (!binary.reference.every((w) => isBinary(w) && (w.count === 0 || windowFailureCount(w) === 0))) return null;
+  if (!binary.observation.every(isBinary)) return null;
+  return "allPassBinary";
 }
 
 /**
@@ -2274,23 +2455,31 @@ function hasMedianWindows(result: LensResult): boolean {
  * none can.
  */
 function collectUnreachableTails(
-  unit: { windows: WindowStat[]; ref: RefStats; group?: string },
+  unit: { windows: WindowStat[]; ref: RefStats; group?: string; allPass?: true },
   requiredZ: number,
   lattice: Lattice | null,
   model: CategoricalModel | null,
   out: UnreachableTail[],
   refFor: (w: WindowStat) => RefStats = () => unit.ref,
+  /**
+   * C18 (allPassBinaryNull): set for an all-pass unit. Its range is the
+   * pass/fail domain [0, 1], not the observed one — an all-pass observation
+   * has never shown a failure, yet "every event failed" is a value the stream
+   * can produce — and a dip also needs this many failures in the window.
+   */
+  allPassMinFailures?: number,
 ): void {
+  const allPass = allPassMinFailures !== undefined && unit.allPass === true && model !== null;
   const scorable = unit.windows.filter((w) => isScorable(w) && w.range !== undefined);
-  if (scorable.length === 0 || !(unit.ref.variance > 0)) return;
+  if (scorable.length === 0 || (!allPass && !(unit.ref.variance > 0))) return;
 
   const best = scorable.reduce((a, b) => (effectiveN(b) > effectiveN(a) ? b : a));
   const ref = refFor(best);
   const se = comparisonSE(best, ref);
-  if (!(se > 0)) return;
+  if (!(se > 0) && !allPass) return;
 
-  const observedMax = Math.max(...scorable.map((w) => w.range!.max));
-  const observedMin = Math.min(...scorable.map((w) => w.range!.min));
+  const observedMax = allPass ? 1 : Math.max(...scorable.map((w) => w.range!.max));
+  const observedMin = allPass ? 0 : Math.min(...scorable.map((w) => w.range!.min));
   // Scored through the same gate, continuity correction included. Asking a
   // different question here than the gate asks would be a slow way to start
   // declaring reachable tails unreachable, or worse, the reverse.
@@ -2307,7 +2496,11 @@ function collectUnreachableTails(
   if (maxZ < requiredZ) {
     out.push({ direction: "spike", ...group, attainableZ: maxZ, requiredZ });
   }
-  if (-minZ < requiredZ) {
+  // Too few events for even an all-failed window to reach minFailures: no dip
+  // can become a tile, whatever its z (attainable 0 = nothing it could report).
+  if (allPass && best.count < allPassMinFailures!) {
+    out.push({ direction: "dip", ...group, attainableZ: 0, requiredZ });
+  } else if (-minZ < requiredZ) {
     out.push({ direction: "dip", ...group, attainableZ: minZ, requiredZ });
   }
 }
@@ -2531,13 +2724,22 @@ function categoricalModel(
   reference: readonly WindowStat[],
   ref: RefStats,
   exactBinaryTail = false,
+  /**
+   * C18 (allPassBinaryNull): the unit's data is pass/fail (referenceYardstick
+   * said so), so the levels are the domain {0, 1} rather than the observed
+   * range. Without this an all-pass observation against an all-pass reference
+   * has one observed level and no model, while the same reference is scorable
+   * the moment one failure appears — blind exactly while nothing is wrong.
+   */
+  binaryDomain = false,
 ): CategoricalModel | null {
   const all = [...observation, ...reference].filter((w) => w.count > 0);
   if (all.length === 0 || reference.every((w) => w.count === 0)) return null;
-  let min = Infinity;
-  let max = -Infinity;
+  let min = binaryDomain ? 0 : Infinity;
+  let max = binaryDomain ? 1 : -Infinity;
   for (const w of all) {
     if (w.range === undefined || w.weights !== undefined) return null;
+    if (binaryDomain) continue;
     min = Math.min(min, w.range.min);
     max = Math.max(max, w.range.max);
   }

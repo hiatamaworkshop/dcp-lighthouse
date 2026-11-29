@@ -372,6 +372,7 @@ node dist/run-treeherder-c29-report.js --from 2026-11-09 --to 2026-11-22      # 
 node dist/run-treeherder-c35-report.js --from 2026-10-24 --to 2026-11-06      # ジョブ種の持続の名乗りを flaky の履歴 (直近 10 回の失敗の割合) で分けた精度と回帰の捕捉 (C35)
 node dist/run-treeherder-c34-report.js --from 2026-10-24 --to 2026-11-06      # 相対的な同時多発検出 (C34_RELATIVE_BURST) の Treeherder + Prow 89 日比較 (C34)
 node --max-old-space-size=4096 dist/run-prow-c39-report.js                     # Prow 89 日を本番の配線に流し、相対の同時多発の窓・件数を C34 の数えと突き合わせる (C39、不一致なら終了コード 1)
+node --max-old-space-size=8192 dist/run-prow-c18-report.js                     # 全 pass 参照の帰無 (allPassBinaryNull) を off / C40 のみ / on で並べる: ジョブ別の盲目・失敗数別の発火・C20 の植え込み・粗窓 → #regroup (C18 の探索、数えるだけ)
 node dist/run-otlp-receiver.js             # OTel Demo の受け口 (:4318、OTLP/HTTP JSON のみ、data/otel/)
 node dist/run-otel-flag-schedule.js        # H4 の障害フラグ切替 (既定: paymentFailure 50%、休止 10%、≒ 24 h)。真値は data/otel/flags.jsonl
 node dist/run-otel-report.js --from <day> --to <day>   # H4。p=1 の配線確認が通らなければ判定を出さない (判定日 10-03 は使用済み)

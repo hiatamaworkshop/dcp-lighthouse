@@ -7551,3 +7551,29 @@ opt-in のときは、$n \le 2{,}000$ を含む全ての 2 値の厳密経路 (g
 **試験** (+5、`snapshot-curator.test.ts`): $n \le 2{,}000$ で既存の厳密計算と一致する (independent・overdispersed、5〜2,000 件の窓 100 窓超、gate の z の差 $10^{-7}$ 以内・MDE の差 $10^{-9}$ 以内・`unreachableTails`・タイルの一致)。
 継ぎ目が無い (上の表。差 0.01 未満、既定は跳ねることも固定)。$n = 10^5$ で、組み合わせを全て足す独立の総当たりと $10^{-6}$ 以内で一致。$5 \times 10^4$ 件の窓の感度が厳密な裾で出て、正規近似と 3% 以内。3 値と、未設定・`false` の package が変わらない。
 全体で 820 件、全 green。本番の配線 (`#regroup`・`ingest`) には入れていない。C18 の opt-in が内側でこれを有効にする。
+
+## 2026-11-29 — C18: 全 pass の参照を 2 値の厳密な帰無で採点する (`allPassBinaryNull`) と、探索データでの読み・確認の線
+
+(9) の本案を実装した。opt-in の `CurationOptions.allPassBinaryNull` (既定 `false`、`true` = `minFailures: 2`)。内側で C40 の `exactBinaryTail` を有効にする。
+
+**実装** (`snapshot-curator.ts`):
+- 採点可能性の述語を `referenceYardstick(ref, binary?)` 1 つにした (`"variance"` / `"allPassBinary"` / 盲目)。`isReferenceUsable` はその窓なし版の薄い包み。`"allPassBinary"` は、参照が unweighted・`effectiveN >= MIN_VALID_COUNT`・分散ちょうど 0・平均ちょうど 1、かつ参照と観測の全窓が unweighted で値が {0, 1} のときだけ。観測側も見るのは、厳密な帰無が失敗の「件数」についての主張で、重みつきや 0/1 以外の窓には件数が無いから (見ないと黙って飛ばされる)
+- これを package の `referenceUsable`・`buildScoringUnits` (グループ別)・採点ループ・`collectUnreachableTails`・`windowMde`・`detectSteps` の前が読む。`categoricalModel` は全 pass の単位では水準を観測範囲でなく {0, 1} の定義域で取る (全 pass の観測 × 全 pass の参照で model が null になり、失敗が 1 件出た瞬間だけ採点できる非対称を解消)
+- 全 pass の単位: 報告する `z` は厳密な裾の等価正規 z (= `gateZ`。生の z は 0 除算)。`minFailures` 未満の失敗の窓は下向きタイルを立てず `allPassNull.units[].suppressed` に名乗る (`windowScores` には残す)。spike は到達不能 (`unreachableTails`)、dip の到達は「全件失敗」の窓で判定し、窓の件数が `minFailures` 未満なら到達不能。感度 (`exactWindowMde`) の臨界数も `n − minFailures` で頭打ちにする。step は検定しない (`stepsTested: false`)
+- package に `allPassNull: { minFailures, units }` (option が on のときは単位が 0 でも出す)
+- 試験 +11 (全体 831、全 green): 既定と `false` がバイト同一・全 pass でない参照では C40 単独と `allPassNull` 以外同じ・0 件と 1 件の参照の単調性と総当たりとの一致・グループ別・{0,1} 以外/重みつき/平均 1 未満は盲目のまま・到達不能・感度の頭打ち・step 非検定・3 つの帰無で同じ読み・`minFailures` の検証
+
+**探索の読み** (`run-prow-c18-report`、使用済みの Prow 2026-08-19〜11-15、植え込みは C20 と同じ 2026-10-26〜11-15・1 ジョブ 20 回。off = 出荷のまま / c40 = `exactBinaryTail` のみ / on = C18)。出力は `data/logs/c18-explore-20261129.txt`
+- 毎時の境界を `1h-fresh-by-job` (観測 3 窓 × 参照 30 窓・ジョブ別) で採点 (最初の 48 時間は数えない): ジョブ自身の参照が盲目の境界は unit 16.6% → 0.0%、integration 19.1% → 0.0%、e2e 7.4% → 0.0% (各 2,089 境界)。(9) の 16.5%・19.2%・2.6% と e2e だけ違うのは、(9) は「全 pass 参照」を、ここは「盲目」を数えたため
+- 誤発火は増えない: ジョブ自身の失敗 0 件の窓 0/5,778、1 件の窓 0/429 (3 モードとも)。`minFailures` で抑止した窓は 0。1 時間窓 × 30 窓では参照/観測の比が約 30 で、単発の失敗は Šidák の閾値 (族 9) に届かない。**`minFailures` が効くのは薄い窓と自前 `ingest` で、この配線では効いていない**
+- 全 pass の参照に対する失敗 2 件以上の窓は 89 日で 1 窓 (e2e の k=2)。on で新たに拾ったのはそれだけ
+- 本物の 2 段 (出荷の粗窓 → `CoarseReplayTrigger` → 窓をジョブ別に replay): 発火 46・失敗したジョブ 73 のうち参照が盲目で採点されなかったのが 9 → 0。帰属 (exact 18・partial 1・none 27) は変わらない (盲目だった 9 は採点されて静か)
+- 植え込み: few・area の捕捉数は c40 と on で同じで、植えた区間のうちの捕捉が c40 211 → on 222 (全 pass の直後でも盲目にならず早く拾う)。one は e2e で off 12/20 → c40 7/20 → on 6/20 (3 ビルド)、14/20 → 9/20 → 7/20 (12 ビルド)。**落ちた分の約 8 割は C40**: 出荷の gate は 2,000 件超の窓で正規近似に落ち、失敗 1〜2 件を大きく読んでいた (C40 の継ぎ目)。実データでもその分で e2e の k=2 の窓を 2 つ拾っていた (5/9 → c40 3/9)。C18 自身の分 (unit −2、e2e −1〜2) は採点する窓が増えて族が広がった分。1 試験の回帰は持続の名乗り (C21) が 180/180 で拾う
+- 本番へ配線するとき (別項目) の判断材料: C18 は C40 込みなので、出荷の gate の膨らみで拾っていた 1 試験の回帰を失う。較正の側に寄せる変更である
+
+**確認の線** (2026-11-29 user 承認。確認範囲 Prow 2026-11-16〜11-27・前の 2 日 (使用済み) を流すだけで数えない。`run-prow-c18-report --confirm` が判定する。on で 3 ジョブそれぞれ):
+1. 誤発火: ジョブ自身の失敗が 1 件の窓のうち、そのジョブの下向きタイルがかかった割合 ≤ 2%。失敗 0 件の窓では 0
+2. 盲目: ジョブが観測された境界のうち、自分の参照が盲目の割合 ≤ 1%
+3. 植え込み (C20 の規則・確認範囲で 1 ジョブ 20 回): (a) few の捕捉が各ジョブ・各長さで ≥ 90%。(b) few と area の植えた区間のうちの捕捉の合計が on ≥ c40。(c) one は線なしで、C40 の分と C18 の分を分けて書く
+
+確認範囲は 12 日で、全 pass の参照に対する本物の k≥2 は 0〜1 窓しか見込めない。得をする側は実質 (3b) でしか測れない。

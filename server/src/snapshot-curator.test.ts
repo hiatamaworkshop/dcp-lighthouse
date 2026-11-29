@@ -2044,3 +2044,183 @@ describe("SnapshotCurator — exact two-level tail at any size (C40)", () => {
     assert.equal("exactBinaryTail" in absent.selection, false);
   });
 });
+
+// ── C18: an all-pass reference, scored on the exact two-level null (allPassBinaryNull) ──
+
+describe("SnapshotCurator — all-pass reference on the exact two-level null (C18)", () => {
+  const strip = (pkg: SnapshotPackage) => {
+    const { generatedAt: _g, ...rest } = pkg;
+    return rest;
+  };
+  const allPassRef = (windows = 30, n = 800) => Array.from({ length: windows }, () => ({ n, k: 0 }));
+
+  it("leaves the default package as it was: absent and false are byte-identical, and an all-pass reference stays blind", () => {
+    const opts = { recordWindowScores: true, sensitivityPower: 0.8 };
+    const { observation, reference } = binaryPair([{ n: 800, k: 0 }, { n: 800, k: 3 }], allPassRef());
+    const absent = new SnapshotCurator(opts).curate(observation, reference);
+    const off = new SnapshotCurator({ ...opts, allPassBinaryNull: false }).curate(observation, reference);
+    assert.deepEqual(strip(off), strip(absent));
+    assert.equal(absent.referenceUsable, false);
+    assert.equal(absent.tiles.some((t) => t.shapeTag === "dip"), false);
+    assert.equal("allPassNull" in absent, false);
+
+    // Grouped: the all-pass group is still unscored by default.
+    const refEvents = [
+      ...span(REF_WINDOWS).filter((e) => e.keys!.agentId !== "agent-c"),
+      ...REF_WINDOWS.flatMap((ws) => cell(ws, "agent-c", RATE_PER_AGENT)),
+    ];
+    const obsEvents = span(OBS_WINDOWS, { windowStart: 4000, agentId: "agent-c", passCount: 5 });
+    const grouped = new SnapshotCurator({ allPassBinaryNull: false }).curate(applyLens(obsEvents, GROUPED), applyLens(refEvents, GROUPED));
+    assert.deepEqual(grouped.unscoredGroups, ["agent-c"]);
+  });
+
+  it("changes nothing but the exact tail and its own report where no reference is all-pass", () => {
+    const rand = rng32(31);
+    const ref = Array.from({ length: 30 }, () => ({ n: 800, k: failuresOf(rand, 800, 0.01) }));
+    const obs = [{ n: 800, k: 0 }, { n: 800, k: 8 }, { n: 800, k: 30 }, { n: 3000, k: 40 }];
+    const { observation, reference } = binaryPair(obs, ref);
+    const opts = { recordWindowScores: true, sensitivityPower: 0.8 };
+    const c40 = new SnapshotCurator({ ...opts, exactBinaryTail: true }).curate(observation, reference);
+    const c18 = new SnapshotCurator({ ...opts, allPassBinaryNull: true }).curate(observation, reference);
+    const { allPassNull, ...rest } = strip(c18);
+    assert.deepEqual(allPassNull, { minFailures: 2, units: [] });
+    assert.deepEqual(rest, strip(c40));
+    assert.equal(c18.selection.exactBinaryTail, true, "C18 turns the exact tail on inside and says so");
+  });
+
+  it("scores an all-pass reference: quiet while nothing fails, a dip from minFailures failures, the lone failure named", () => {
+    // 30 hours of 800 passes; a thin window (100 results) with one failure clears
+    // the gate on the exact tail alone (N_ref/n = 240), which is what minFailures is for.
+    const obs = [{ n: 800, k: 0 }, { n: 100, k: 1 }, { n: 800, k: 1 }, { n: 800, k: 2 }, { n: 800, k: 3 }, { n: 800, k: 0 }];
+    const { observation, reference } = binaryPair(obs, allPassRef());
+    const pkg = new SnapshotCurator({ recordWindowScores: true, allPassBinaryNull: true }).curate(observation, reference);
+    assert.equal(pkg.referenceUsable, true);
+    assert.equal(pkg.selection.scoredWindowCount, obs.length);
+    const thr = pkg.selection.effectiveZThreshold;
+    const scores = pkg.windowScores!;
+    assert.equal(scores.length, obs.length, "every window is scored, the all-pass ones included");
+    const unit = pkg.allPassNull!.units[0];
+    assert.deepEqual({ ...unit, suppressed: [] }, { referenceEvents: 24_000, scoredWindows: obs.length, suppressed: [], stepsTested: false });
+    const dips = new Set(pkg.tiles.filter((t) => t.shapeTag === "dip").map((t) => t.regionStart));
+    const suppressed = new Set(unit.suppressed.map((s) => s.windowStart));
+    scores.forEach((s, i) => {
+      assert.ok(Number.isFinite(s.z) && Number.isFinite(s.gateZ), `window ${i}: finite scores`);
+      assert.equal(s.z, s.gateZ, "the reported z is the exact tail's equivalent normal z");
+      const fires = s.gateZ <= -thr;
+      assert.equal(dips.has(s.windowStart), fires && obs[i].k >= 2, `window ${i} (k=${obs[i].k}, gateZ ${s.gateZ.toFixed(2)}): dip tile`);
+      assert.equal(suppressed.has(s.windowStart), fires && obs[i].k < 2, `window ${i}: suppressed`);
+    });
+    assert.ok(suppressed.has(1000), "the lone failure in the thin window cleared the gate and was suppressed");
+    assert.deepEqual([...dips].sort((a, b) => a - b), [3000, 4000]);
+    assert.ok(scores[0].gateZ > -1 && scores[5].gateZ > -1, "all-pass windows read as ordinary");
+    const tile = pkg.tiles.find((t) => t.regionStart === 3000)!;
+    assert.match(tile.description, /2 of 800 failed against an all-pass reference of 24000/);
+    assert.equal(tile.magnitude, Math.abs(scores[3].z));
+    assert.equal(pkg.tiles.some((t) => t.shapeTag === "spike" || t.shapeTag === "step_down" || t.shapeTag === "step_up"), false);
+  });
+
+  it("puts 0 and 1 reference failures on one monotone yardstick, and matches the brute-force exact tail", () => {
+    const n = 800;
+    const obs = [1, 2, 3, 5, 8].map((k) => ({ n, k }));
+    const zero = binaryPair(obs, allPassRef());
+    const oneRef = allPassRef();
+    oneRef[11] = { n, k: 1 };
+    const one = binaryPair(obs, oneRef);
+    const opts = { recordWindowScores: true, allPassBinaryNull: true };
+    const z0 = new SnapshotCurator(opts).curate(zero.observation, zero.reference).windowScores!.map((s) => s.gateZ);
+    const z1 = new SnapshotCurator(opts).curate(one.observation, one.reference).windowScores!.map((s) => s.gateZ);
+    obs.forEach(({ k }, i) => {
+      assert.ok(z0[i] < z1[i], `k=${k}: 0 reference failures (${z0[i]}) is more surprising than 1 (${z1[i]})`);
+      assert.ok(Math.abs(z0[i] - bruteMidZ(n, n - k, 24_000, 0)) < 1e-6, `k=${k}: ${z0[i]} vs brute`);
+    });
+    for (let i = 1; i < z0.length; i++) assert.ok(z0[i] < z0[i - 1], "more failures, lower z");
+  });
+
+  it("scores the all-pass group of a grouped lens instead of naming it unscored", () => {
+    const refEvents = [
+      ...span(REF_WINDOWS).filter((e) => e.keys!.agentId !== "agent-c"),
+      ...REF_WINDOWS.flatMap((ws) => cell(ws, "agent-c", RATE_PER_AGENT)),
+    ].filter((e) => e.keys!.agentId !== "agent-d");
+    // agent-c drops 20 of 25 in the middle window; agent-d is new (no reference).
+    const obsEvents = span(OBS_WINDOWS, { windowStart: 4000, agentId: "agent-c", passCount: 5 });
+    const pkg = new SnapshotCurator({ allPassBinaryNull: true }).curate(applyLens(obsEvents, GROUPED), applyLens(refEvents, GROUPED));
+    assert.deepEqual(pkg.unscoredGroups, ["agent-d"], "a group with no reference at all is still blind");
+    const units = pkg.allPassNull!.units;
+    assert.deepEqual(units.map((u) => u.group), ["agent-c"]);
+    assert.equal(units[0].referenceEvents, 75);
+    assert.equal(units[0].scoredWindows, 3);
+    assert.ok(pkg.tiles.some((t) => t.group === "agent-c" && t.shapeTag === "dip" && t.regionStart === 4000));
+    assert.equal(pkg.tiles.some((t) => t.group === "agent-c" && t.regionStart !== 4000 && t.shapeTag !== "baseline"), false);
+  });
+
+  it("stays blind outside pass/fail data: a weighted reference, a non-binary observation, a mean below 1", () => {
+    const { observation, reference } = binaryPair([{ n: 800, k: 3 }], allPassRef());
+    const curator = new SnapshotCurator({ allPassBinaryNull: true });
+    const weighted: LensResult = { ...reference, windows: reference.windows.map((w) => ({ ...w, sumSq: w.count * 0.5, weights: { sumW: w.count * 0.5, sumW2: w.count * 0.25 } })) };
+    // A constant reference of 1 beside an observation holding 0.7s: not pass/fail.
+    const nonBinary: LensResult = { ...observation, windows: [{ ...observation.windows[0], mean: 0.7, sumSq: 0.49 * 800, range: { min: 0.7, max: 0.7 } }] };
+    // A constant reference of 0.5 (zero variance, mean ≠ 1).
+    const half: LensResult = { ...reference, windows: reference.windows.map((w) => ({ ...w, mean: 0.5, sumSq: 0.25 * w.count, range: { min: 0.5, max: 0.5 } })) };
+    for (const [name, obs, ref] of [["weighted", observation, weighted], ["non-binary", nonBinary, reference], ["mean 0.5", observation, half]] as const) {
+      const pkg = curator.curate(obs, ref);
+      assert.equal(pkg.referenceUsable, false, `${name}: blind`);
+      assert.equal(pkg.tiles.some((t) => t.shapeTag === "dip"), false, `${name}: no dip`);
+      assert.deepEqual(pkg.allPassNull, { minFailures: 2, units: [] }, `${name}: no all-pass unit`);
+    }
+  });
+
+  it("reports the spike as unreachable and judges the dip at every-event-failed, minFailures included", () => {
+    const { observation, reference } = binaryPair([{ n: 800, k: 0 }, { n: 800, k: 0 }], allPassRef());
+    const pkg = new SnapshotCurator({ allPassBinaryNull: true }).curate(observation, reference);
+    assert.deepEqual(pkg.unreachableTails.map((u) => u.direction), ["spike"], "an all-pass observation can still reach a dip");
+    // Three-result windows cannot hold five failures.
+    const thin = binaryPair([{ n: 3, k: 0 }, { n: 3, k: 3 }], allPassRef());
+    const five = new SnapshotCurator({ allPassBinaryNull: { minFailures: 5 } }).curate(thin.observation, thin.reference);
+    const dip = five.unreachableTails.find((u) => u.direction === "dip");
+    assert.ok(dip !== undefined && dip.attainableZ === 0, JSON.stringify(five.unreachableTails));
+    assert.equal(five.tiles.some((t) => t.shapeTag === "dip"), false);
+    assert.equal(five.allPassNull!.units[0].suppressed.length, 1, "the all-failed 3-result window fired and was held back");
+  });
+
+  it("quotes a dip sensitivity that respects minFailures, and none for a spike", () => {
+    const { observation, reference } = binaryPair([{ n: 100, k: 0 }, { n: 800, k: 0 }], allPassRef());
+    const unit = (minFailures: number) =>
+      new SnapshotCurator({ sensitivityPower: 0.8, recordWindowScores: true, allPassBinaryNull: { minFailures } })
+        .curate(observation, reference).windowScores!.map((s) => s.mde!);
+    const one = unit(1);
+    const three = unit(3);
+    for (let i = 0; i < 2; i++) {
+      assert.ok(one[i].dip !== null && one[i].dip! > 0, `window ${i}: a dip is detectable`);
+      assert.ok(three[i].dip! >= one[i].dip!, `window ${i}: minFailures 3 (${three[i].dip}) needs at least the shift of 1 (${one[i].dip})`);
+      assert.equal(one[i].spike, null);
+    }
+    assert.ok(three[0].dip! > one[0].dip!, "on the thin window the minFailures cap binds");
+  });
+
+  it("does not test steps against an all-pass reference, and says so", () => {
+    const { observation, reference } = binaryPair([{ n: 800, k: 0 }, { n: 800, k: 6 }, { n: 800, k: 7 }, { n: 800, k: 6 }], allPassRef());
+    const pkg = new SnapshotCurator({ allPassBinaryNull: true, stepThreshold: 0.001 }).curate(observation, reference);
+    assert.equal(pkg.tiles.filter((t) => t.shapeTag === "dip").length, 3);
+    assert.equal(pkg.tiles.some((t) => t.shapeTag === "step_down"), false);
+    assert.equal(pkg.allPassNull!.units[0].stepsTested, false);
+  });
+
+  it("reads the same under the overdispersed and variogram nulls (no between-window spread to add)", () => {
+    const { observation, reference } = binaryPair([{ n: 800, k: 0 }, { n: 800, k: 2 }, { n: 100, k: 1 }], allPassRef());
+    const at = (nullModel: "independent" | "overdispersed" | "variogram") =>
+      new SnapshotCurator({ nullModel, recordWindowScores: true, allPassBinaryNull: true }).curate(observation, reference);
+    const base = at("independent");
+    for (const nm of ["overdispersed", "variogram"] as const) {
+      const pkg = at(nm);
+      pkg.windowScores!.forEach((s, i) => assert.ok(Math.abs(s.gateZ - base.windowScores![i].gateZ) < 1e-9, `${nm} window ${i}: ${s.gateZ} vs ${base.windowScores![i].gateZ}`));
+      assert.deepEqual(pkg.tiles.map((t) => t.label), base.tiles.map((t) => t.label));
+    }
+  });
+
+  it("refuses a minFailures that is not a positive integer", () => {
+    for (const minFailures of [0, -1, 1.5, Number.NaN]) {
+      assert.throws(() => new SnapshotCurator({ allPassBinaryNull: { minFailures } }), RangeError);
+    }
+    assert.equal(new SnapshotCurator({ allPassBinaryNull: {} }).curate(binaryPair([], allPassRef()).observation, binaryPair([], allPassRef()).reference).allPassNull!.minFailures, 2);
+  });
+});

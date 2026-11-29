@@ -33,7 +33,7 @@ import { liveSpans } from "./dashboard.js";
 import type { LensEvent } from "./lens.js";
 import type { QCompareParams, QObserveParams } from "./q-registry.js";
 import { RetentionBuffer } from "./retention-buffer.js";
-import type { NullModel, RelativeFailureBurstOptions, ShapeTag, SnapshotPackage } from "./snapshot-curator.js";
+import type { CurationOptions, NullModel, RelativeFailureBurstOptions, ShapeTag, SnapshotPackage } from "./snapshot-curator.js";
 import { WindowHistory } from "./window-history.js";
 import { TEST_STREAM_PROFILE, type StreamProfile } from "./stream-profile.js";
 
@@ -66,6 +66,25 @@ export interface ReplayWiring {
   failureCount?: number;
   /** `CurationOptions.relativeFailureBurst` (ROADMAP C34): relative burst detection against reference windows. */
   relativeFailureBurst?: boolean | RelativeFailureBurstOptions;
+  /** `CurationOptions.allPassBinaryNull` (ROADMAP C18): score all-pass references on the exact two-level null. */
+  allPassBinaryNull?: CurationOptions["allPassBinaryNull"];
+  /** `CurationOptions.exactBinaryTail` (ROADMAP C40): the exact two-level tail at every window size. */
+  exactBinaryTail?: boolean;
+}
+
+/**
+ * The curator options of the replay's Comparator: index.ts's live Comparator, minus the display cap and
+ * the volume channel (which no decision reads), plus what the wiring turns on. Exported so that a reader
+ * scoring the same boundary another way (C18's report) builds its Comparator from the same options.
+ */
+export function comparatorOptions(wiring: ReplayWiring): Omit<CurationOptions, "nullModel"> {
+  return {
+    spikeZThreshold: 2.0, includeBaseline: true, sensitivityPower: 0.8, maxTiles: Infinity,
+    ...(wiring.failureCount !== undefined ? { failureCount: wiring.failureCount } : {}),
+    ...(wiring.relativeFailureBurst !== undefined ? { relativeFailureBurst: wiring.relativeFailureBurst } : {}),
+    ...(wiring.allPassBinaryNull !== undefined ? { allPassBinaryNull: wiring.allPassBinaryNull } : {}),
+    ...(wiring.exactBinaryTail !== undefined ? { exactBinaryTail: wiring.exactBinaryTail } : {}),
+  };
 }
 
 /**
@@ -213,12 +232,7 @@ export function replayThroughShippedWiring(
   const lens: QObserveParams = { window_ms: W, align: "epoch", ...(wiring.groupBy !== undefined ? { group_by: wiring.groupBy } : {}) };
   const history = new WindowHistory(buffer, { maxHistoryMs: wiring.historyMs });
   history.track(lens);
-  // index.ts's live Comparator, minus the display cap and the volume channel (which no decision reads).
-  const comparator = new Comparator({
-    spikeZThreshold: 2.0, includeBaseline: true, sensitivityPower: 0.8, maxTiles: Infinity,
-    ...(wiring.failureCount !== undefined ? { failureCount: wiring.failureCount } : {}),
-    ...(wiring.relativeFailureBurst !== undefined ? { relativeFailureBurst: wiring.relativeFailureBurst } : {}),
-  }, history);
+  const comparator = new Comparator(comparatorOptions(wiring), history);
   const decl: QCompareParams = {
     reference: "preceding",
     null_model: wiring.nullModel ?? "independent",

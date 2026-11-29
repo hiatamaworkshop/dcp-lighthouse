@@ -230,10 +230,10 @@ $O(n^2)$ になるのは 3 値以上だけで、2 値 (`levels === 2`) の Beta-
   - 補助策: 全 pass 参照で動く C34 (`relativeFailureBurst`) の本番配線は C39 に起票した
 
 #### 完了条件
-- [ ] `CurationOptions.allPassBinaryNull` (opt-in、C40 の厳密な裾を内側で有効にする): unweighted・値が `{0, 1}` だけ・`effectiveN >= MIN_VALID_COUNT`・`variance === 0`・`mean === 1` の参照を、2 値の Beta-Binomial 帰無で採点する。条件を外れる参照は従来どおり盲目と名乗る
-- [ ] 採点可能性の判定は述語 1 つにし、`curate` のループ・`buildScoringUnits`・`collectUnreachableTails`・`windowMde`・`detectSteps`・package の `referenceUsable` と `categoricalModel` がそれを呼ぶ (コピーを作らない)。各箇所に全 pass 参照の試験がある
-- [ ] 全 pass の参照の窓で、失敗が `minFailures` (既定 2) 未満なら下向きのタイルを立てない。`windowScores` に $z$ は残し、抑止したことを package が名乗る
-- [ ] 全 pass の参照では `detectSteps` が step を検定せず、そのことを名乗る (窓の `dip` に委ねる)
-- [ ] 未設定なら package がバイト同一 (`mock`・`test-stream`・A/B のシード集合)
-- [ ] 判定の基準 (単発の失敗での誤発火・`#regroup` のジョブ別の盲目の割合・C20 と同じ規則の植え込みでのジョブ別の捕捉) と線を、確認範囲 (Prow 2026-11-16 以降、3 ジョブ) を取り込む前にコミットする
+- [x] `CurationOptions.allPassBinaryNull` (opt-in、C40 の厳密な裾を内側で有効にする): unweighted・値が `{0, 1}` だけ・`effectiveN >= MIN_VALID_COUNT`・`variance === 0`・`mean === 1` の参照を、2 値の Beta-Binomial 帰無で採点する。条件を外れる参照は従来どおり盲目と名乗る (2026-11-29、観測側の窓も {0, 1} であることを条件に加えた)
+- [x] 採点可能性の判定は述語 1 つにし、`curate` のループ・`buildScoringUnits`・`collectUnreachableTails`・`windowMde`・`detectSteps`・package の `referenceUsable` と `categoricalModel` がそれを呼ぶ (コピーを作らない)。各箇所に全 pass 参照の試験がある (`referenceYardstick`、`isReferenceUsable` はその薄い包み)
+- [x] 全 pass の参照の窓で、失敗が `minFailures` (既定 2) 未満なら下向きのタイルを立てない。`windowScores` に $z$ は残し、抑止したことを package が名乗る (`allPassNull.units[].suppressed`)
+- [x] 全 pass の参照では `detectSteps` が step を検定せず、そのことを名乗る (窓の `dip` に委ねる。`stepsTested: false`)
+- [x] 未設定なら package がバイト同一 (`mock`・`test-stream`・A/B のシード集合)
+- [x] 判定の基準 (単発の失敗での誤発火・`#regroup` のジョブ別の盲目の割合・C20 と同じ規則の植え込みでのジョブ別の捕捉) と線を、確認範囲 (Prow 2026-11-16 以降、3 ジョブ) を取り込む前にコミットする (2026-11-29 user 承認。`run-prow-c18-report.ts` の `LINES`、範囲は 2026-11-16〜11-27。探索の読みは ROADMAP_BRIEF 2026-11-29)
 - [ ] 確認範囲を取り込み、1 回だけ読んで成立・不成立をそのまま記録する (不成立でも線は動かさない)。植え込みなしの対照を同じ出力に並べる

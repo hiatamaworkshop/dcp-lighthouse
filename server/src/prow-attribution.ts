@@ -28,7 +28,9 @@
 import { CoarseReplayTrigger } from "./coarse-replay-trigger.js";
 import type { LensEvent } from "./lens.js";
 import type { QObserveParams } from "./q-registry.js";
-import { replayThroughShippedWiring, type ReplayWiring } from "./prow-replay.js";
+import { Comparator } from "./comparison.js";
+import { comparatorOptions, replayThroughShippedWiring, type ReplayWiring } from "./prow-replay.js";
+import type { CurationOptions } from "./snapshot-curator.js";
 
 const DOWN = new Set(["dip", "step_down"]);
 
@@ -44,6 +46,8 @@ export interface RegroupFire {
   blind: boolean;
   /** Groups named: downward tiles of the grouped replay covering the window. Sorted. */
   groups: string[];
+  /** Groups the grouped replay could not score (no usable reference of their own). Sorted. */
+  unscoredGroups: string[];
 }
 
 /**
@@ -57,15 +61,22 @@ export function replayCoarseThenRegroup(
   toMs: number,
   wiring: ReplayWiring,
   groupBy: readonly string[] = ["agentId"],
+  /**
+   * Curator options for the grouped replay only, on top of the coarse view's (C18 scores the replay with
+   * `allPassBinaryNull` while the coarse view stays as shipped). Absent: the replay uses the coarse
+   * view's own Comparator, as index.ts does.
+   */
+  regroupOptions?: Omit<CurationOptions, "nullModel">,
 ): RegroupFire[] {
   if (wiring.groupBy !== undefined) throw new RangeError("replayCoarseThenRegroup: the coarse view is combined; the wiring must not group");
   const trigger = new CoarseReplayTrigger({ groupBy });
   const fires: RegroupFire[] = [];
+  const regroup = regroupOptions !== undefined ? new Comparator({ ...comparatorOptions(wiring), ...regroupOptions }) : undefined;
   replayThroughShippedWiring(events, fromMs, toMs, wiring, undefined, (pkg, at) => {
     for (const d of trigger.evaluate(pkg)) {
       const { fromTs, toTs, ...lens } = d.qProposal!.params as unknown as QObserveParams & { fromTs: number; toTs: number };
       const meta = d.meta as { triggerWindowStart: number; triggerWindowEnd: number; triggers: string[] };
-      const re = at.comparator.compare(at.buffer, lens, at.compare, { fromTs, toTs });
+      const re = (regroup ?? at.comparator).compare(at.buffer, lens, at.compare, { fromTs, toTs });
       const groups = new Set<string>();
       if (re.referenceUsable) {
         for (const tile of re.tiles) {
@@ -80,6 +91,7 @@ export function replayCoarseThenRegroup(
         triggers: meta.triggers,
         blind: !re.referenceUsable,
         groups: [...groups].sort(),
+        unscoredGroups: [...(re.unscoredGroups ?? [])].sort(),
       });
     }
   });
