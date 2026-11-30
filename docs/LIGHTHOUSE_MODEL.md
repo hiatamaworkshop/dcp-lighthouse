@@ -4,7 +4,9 @@
 
 Conceptual design note. Captures a thinking pattern that emerged from the Minecraft demo and extends naturally to multi-agent code generation pipelines.
 
-The pilot that implements it now exists: §8's Phase 0 and Phase 1 both ship, and the lens chain of §137 is complete except `agg_func` (blocked on a real obstacle — median and percentile cannot be pooled from sufficient statistics, so they do not compose with `downsample_factor` or the reference lens). This document stays a design note and is not updated to track implementation; for current state see [../README.md](../README.md) and [devlog/ROADMAP_BRIEF.md](devlog/ROADMAP_BRIEF.md).
+The pilot that implements it now exists: §8's Phase 0 and Phase 1 both ship, and the lens chain of §4 is complete. `agg_func` median and percentile are computed from retained raw values (they cannot be pooled from sufficient statistics), and the comparator declines to score them. This document stays a design note and is not updated to track implementation; for current state see [../README.md](../README.md) and [devlog/ROADMAP_BRIEF.md](devlog/ROADMAP_BRIEF.md).
+
+Where measurements on real data changed what the concept can claim, the note says so in place: §4 (comparison and forecast rows), §5 (what replay has shown), §6 (detection beyond window statistics).
 
 ---
 
@@ -157,6 +159,18 @@ The pilot's calibration work added one more layer. A detection is never a proper
 
 Every comparison in the runtime resolves its row through one place (`comparison.ts`), and every snapshot package names the comparison it actually ran (the reference and history spans it read, and the null). A row is validated on write like the others; a null the process cannot run (e.g. `variogram` without enough kept window-summary history) is refused at write time rather than silently degraded. Detail: `docs/devlog/ROADMAP_BRIEF.md` 2026-10-14 (8)–(10).
 
+What real data said about the null: independence between events does not hold (99.8% of packages alarmed at 10 s windows, 2026-10-06). The time-dependent null holds up in the research harness for windows of ordinary event volume, under conditions; the shipped default is still `independent`, and further work on the null stopped there because the remaining excess is mostly sudden change in volume, which is the world's side (2026-10-22). A calibration figure belongs to the stream shape and lens it was measured on.
+
+### A fifth layer: `$Q[forecast]` (added 2026-10-22)
+
+The same variance model that judges a window against its reference also predicts a window that has not arrived. `$Q[forecast]` declares, per view, which horizons are forecast from which history:
+
+| Layer            | Scope                    | Examples                                                       |
+|------------------|--------------------------|----------------------------------------------------------------|
+| `$Q[forecast]`   | A view's `$F` rows       | `recent_windows`, `horizons`, `history_ms`, `level`, `method`  |
+
+An `$F` row is virtual and says so on its own axis (`virtual: true`); a reader that shows one must show it as a forecast. A row also names its basis, including a horizon that reaches past the history it was fitted on. The order is yardstick first, forecast second: a forecast is only worth reading once its misses can be counted as a false-alarm rate. On real data the gain over carrying the reference mean forward was a short-horizon one (2026-10-22 (8)). No Brain decision reads `$F` yet.
+
 > **Implementation note.** `$Q` does *not* ride on the existing field-mapping layer (`FieldMapping` in `dcp-core`). That layer has one clean responsibility — resolving source paths to schema fields — and mixing observation parameters into it would muddy it. `$Q` is its own small registry that `$ST` collectors and the ingestion bus read from. This keeps the "single responsibility per shadow" principle intact down to the implementation.
 
 ### Row format
@@ -166,11 +180,11 @@ Every comparison in the runtime resolves its row through one place (`comparison.
 ```
 ["$Q", "<layer>:<target>", { ...parameters }]
 
-  <layer>  ::= "pipeline" | "observe" | "schema" | "compare"
+  <layer>  ::= "pipeline" | "observe" | "schema" | "compare" | "forecast"
   <target> ::= "*"  |  "<schema-id>"  |  "<schema-id>#<view-tag>"
 ```
 
-This keeps `$Q` as a single shadow with a single `$V` table, while still making `grep '"\$Q", "observe:'` cheap. The `$Q[layer]` notation used elsewhere in this document is shorthand for the four legal scope prefixes.
+This keeps `$Q` as a single shadow with a single `$V` table, while still making `grep '"\$Q", "observe:'` cheap. The `$Q[layer]` notation used elsewhere in this document is shorthand for the legal scope prefixes.
 
 ### Scope boundary — what `$Q` is *not* for
 
@@ -195,6 +209,7 @@ Today, window length and aggregation rules are hardcoded in `$ST` collector logi
 ["$Q", "observe:test_result:v1",      { "window_ms": 60000, "decay": "exp(τ=300s)", "group_by": ["agentId","area"] }]
 ["$Q", "schema:test_result:v1",       { "pass_rate_floor": 0.85 }]
 ["$Q", "compare:test_result:v1",      { "reference": "preceding", "null_model": "variogram", "history_ms": 3600000 }]
+["$Q", "forecast:test_result:v1#coarse", { "recent_windows": 30, "horizons": [1, 6, 30], "history_ms": 3600000, "level": 0.95, "method": "kriging" }]
 ```
 
 ### The 4-layer architectural separation
@@ -322,6 +337,12 @@ Two design facts make the loop viable, both grounded in how an LLM observer actu
 
 What replay contributes to this loop is the guarantee that **"look again, differently" is always available** for anything inside the retention window. Without retained raw data the loop collapses into "look once, accept the first aggregation." With it, observation becomes interactive.
 
+### What replay has shown, and what it has not (added 2026-12-01)
+
+The mechanism holds. A burst averaged away by a coarse window comes back under a fine lens on the mock stream, and on test-result streams a firing in the combined coarse view triggers a grouped replay of that span. With planted regressions the replay named only affected groups, or none. On real regressions (Mozilla Treeherder, grouped by platform family, 163 replays on windows containing a regression) it named exactly the affected groups 11 times, some of them 48 times, at least one unaffected group 16 times, and nothing 88 times (2026-11-27 (2)).
+
+So "look again, differently" is available; "looking again tells you the cause" has not been shown on real data. Splitting has a price built into the statistics: more comparisons and a thinner reference per group. A replay also needs a yardstick for each group, and a group without one has to be named as unscored, which is different from healthy.
+
 > Footnote: because `$Q` rows are themselves data, `$ST` could in principle observe Brain's own parameter changes (a meta-observation layer counting `$Q` mutations, change targets, and post-change effect on pass-rate). Noted only because the architecture admits it; out of scope for the pilot and not pursued further in this document.
 
 ## 6. Application: AI code generation pipeline
@@ -412,6 +433,15 @@ These are direct translations of GameRuleBrain patterns from the Minecraft demo.
 The cultural shift "I don't read AI code" becomes operationally supportable when **the lighthouse is always rotating**. The reviewer's question shifts from "is this diff correct?" (unanswerable at scale) to "is the verification state of the affected area within tolerance?" (a single $ST query).
 
 This is not a replacement for human judgment on **architectural** or **design** decisions — those remain outside the verification vector, by their nature. It is a replacement for the line-by-line correctness check that humans were never reliably performing anyway.
+
+### Detection beyond window statistics (added 2026-12-01)
+
+Recorded public CI results qualified two assumptions of this section.
+
+- **The stream is sparse.** Builds arrive hours apart and almost all tests pass. The 10 s and 1 s views were blind to it (99.8–100% of the questions had no usable reference); a 1-hour window against 30 windows of reference was not (1.2%) (2026-11-17 (5)). Window and reference sizes belong to the stream.
+- **One broken test is not a window statistic.** It is the size of one flaky failure. The rule "the same test fails in consecutive builds with no pass on that code" names it: 140 of 156 human-classified regressions on Treeherder, with 40% of announcements containing no regression (2026-11-27 (2)). A test's recent failure history separates the two moderately (2026-11-27 (3)).
+
+The persistence rule depends on build order and commit identity, so it lives in the domain layer, not in the lens or the curator. "The domain is a skin" holds for windows, lenses, replay and comparisons; it does not hold for every useful detector.
 
 ## 6.5. Scope: what the lighthouse fits, and what it doesn't
 
