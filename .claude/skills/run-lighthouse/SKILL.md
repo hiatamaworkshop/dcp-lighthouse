@@ -159,6 +159,7 @@ curl -s http://localhost:3001/persistence     # 試験ごとの持続の名乗�
 自分のプロジェクトの試験結果を `POST /ingest/build` で受ける起動。**常駐させているなら 3001 はそれが使っている**
 (`server/scripts/run-lighthouse-ingest.ps1`、PID は `data/lighthouse-ingest.pid`)。そのときは §1〜5 の起動は `PORT=3002` などで別に立てる
 (`EADDRINUSE` になったらまず常駐を疑う)。常駐の起動・停止の絶対パスは `CLAUDE.local.md`。
+常駐は C39・C41 も有効 (`LIGHTHOUSE_RELATIVE_BURST=1`・`LIGHTHOUSE_ALL_PASS_NULL=1`、C43)。`npm run build` だけでは反映されず、再起動するまで古いコードで動く
 
 ```bash
 cd server && npm run build

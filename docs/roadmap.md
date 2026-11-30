@@ -4,9 +4,14 @@
 
 ## 予定
 
-(なし。提案は C43 常駐の受け手での C39・C41 の有効化と保持幅、保留・提案は C7・C11)
+(なし。保留・提案は C7・C11)
 
 ## 閉じた項目
+
+- [x] C43 常駐の `ingest` 受け手で C39・C41 を有効にし、散発実行での保持幅を決める (2026-11-30、user 決定でセットで有効・保持幅は 34 時間のまま。記録は ROADMAP_BRIEF の 2026-11-30 の節)
+  - `run-lighthouse-ingest.ps1` に `LIGHTHOUSE_RELATIVE_BURST=1`・`LIGHTHOUSE_ALL_PASS_NULL=1`。サーバのコードは変えていない。自前の `ingest` の主力は `/persistence`
+  - タスクから再起動して確認: 起動ログと `/status` に両方の読み方が出る・保存した 5 ビルドを復元し `builds.jsonl` は再起動の前後で同一・`/persistence` の応答も同一
+  - 確認時点で粗窓の参照は 0 窓、相対の同時多発も盲目 (判定できる参照が 8 窓要る)。**常駐の流れで C39 の発火・C41 の採点はまだ一度も起きていない** (`allPassNull.live.replays` 0)
 
 - [x] C42 グループ別の全 pass 帰無で package の `referenceUsable` が偽になる不整合を直す (2026-11-29、レビューで起票・範囲を確かめて修正。記録は ROADMAP_BRIEF の 2026-11-29 （4） の節)
   - 不整合: `allPassBinaryNull` かつグループ別で、全ジョブの参照が全 pass のとき 1 ジョブの観測窓に {0,1} 以外 (flaky の 0.5・重みつき) が混ざると、分ける前の窓で決める `referenceUsable` が偽なのに別ジョブの dip が立つ。読み手は `index.ts` の replay の警告 (package は捨てない) と `prow-attribution.ts` (タイルを捨てて盲目と数える)。`isReroutedAgentBacked` は `gateComparator` (全 pass の帰無なし) なので対象外
@@ -197,12 +202,3 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C43. 常駐の `ingest` 受け手で C39・C41 を有効にし、散発実行での保持幅を決める
-状態: 提案
-
-背景 (2026-11-29 実機確認): 常駐の `run-lighthouse-ingest.ps1` (ポート 3001) は現在 `LIGHTHOUSE_RELATIVE_BURST` (C39) も `LIGHTHOUSE_ALL_PASS_NULL` (C41) も未設定。また実機の `data/ingest/builds.jsonl` は最後の投入から 34 時間 (`test-stream` の `retentionMs`) を越えると `RetentionBuffer` から全事象が流出し、`/status` の `liveReference` が再び `referenceCoverage: 0` (ウォームアップ盲目) に戻る (毎時走る Prow と異なり、自前の試験は開発中だけ散発的に走るため週末や別作業を挟むたびに粗窓が空になる。一方 `/persistence` はビルド列と C38 チェックポイントで動くため盲目にならない)。
-
-- user が決めること:
-  1. 常駐の `run-lighthouse-ingest.ps1` で `LIGHTHOUSE_RELATIVE_BURST=1` と `LIGHTHOUSE_ALL_PASS_NULL=1` をセットで有効にするか (両方を有効にすれば、4 件以上の同時失敗は C39 粗窓 → C41 `#regroup` 帰属、1〜3 件の継続は `/persistence` が担うため、粗窓自体への C18 投入は不要になる)
-  2. 自前 `ingest` の粗窓を週末またぎでも生かすため保持幅を伸ばすか (例: `-KeepHours` と揃えて 168 時間)、それとも自前 `ingest` の主力は `/persistence` と割り切り粗窓の 34 時間保持はそのままにするか

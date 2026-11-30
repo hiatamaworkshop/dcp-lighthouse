@@ -68,7 +68,8 @@ npm test       # tsc && node --test "dist/*.test.js" (実サーバは起動し�
 
 ```sh
 # 受け手: 窓を出さずに常駐 (test-stream + ingest + LIGHTHOUSE_PERSIST_HISTORY=10 + LIGHTHOUSE_INGEST_LOG=data/ingest/builds.jsonl
-#         + LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=168。-KeepHours で変えられる)
+#         + LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=168 (-KeepHours で変えられる)
+#         + LIGHTHOUSE_RELATIVE_BURST=1 + LIGHTHOUSE_ALL_PASS_NULL=1 (C43))
 conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File server/scripts/run-lighthouse-ingest.ps1
 # 送り手: このリポジトリ
 LIGHTHOUSE_INGEST_URL=http://localhost:3001 npm test
@@ -343,7 +344,8 @@ Phase 0 + Phase 1 実装完了。以後の工程は L1–L5 に再編済み — 
 - [x] **全 pass の参照でも採点する** (2026-11-29、C18) — `CurationOptions.allPassBinaryNull` (opt-in) で、失敗が 1 件も無かった参照を C40 の厳密な裾 (Jeffreys) で読む。失敗 2 件未満の dip は立てずに名乗り、step は検定しない。使用済みの Prow 89 日で線を決めてコミットし、未使用の 11-16〜11-27 で 16/16 成立 (ジョブ別 1 時間窓の盲目 unit 17.6% → 0・誤発火 0・5 試験の植え込み 20/20)。e2e の 1 試験の植え込みは 9/20 → 5/20 に落ちるが、全部 C40 の分。本番の配線には未投入 (C41)。詳細は ROADMAP_BRIEF.md 2026-11-29 (2)
 - [x] **全 pass の帰無を本番の自動 replay へ** (2026-11-29、C41) — `LIGHTHOUSE_ALL_PASS_NULL=1` (opt-in、`test-stream` のみ) で、自動の `#regroup` replay だけを C18 の帰無で採点し、参照が全 pass のジョブを `unscoredGroups` に落とさない。粗窓と RuleBrain の replay は従来のまま。replay の SSE と `/status` の `allPassNull` が線・「この流れでは未測定」・採点数と抑止数を名乗る。C40 込みなので 1 試験の回帰の捕捉は落ちる (user 判断で受け入れ)。詳細は ROADMAP_BRIEF.md 2026-11-29 (3)
 - [x] **グループ別の全 pass の帰無の `referenceUsable`** (2026-11-29、C42) — 1 ジョブの窓に {0,1} 以外が混ざると、別ジョブの dip が立つのに package が盲目と名乗る食い違いを直した (採点できたグループがあれば真)。Prow と `ingest` は pass/fail だけなので今の流れでは起きない。詳細は ROADMAP_BRIEF.md 2026-11-29 (4)
-- [ ] **次**: 予定は空。提案は常駐の受け手での C39・C41 の有効化と保持幅 (C43)、保留・提案は量チャネル (C7)・窓要約履歴の窓数上限 (C11)。仮想ストリームの常設 (F3) は未着手
+- [x] **常駐の受け手で C39・C41 を有効化** (2026-11-30、C43) — `run-lighthouse-ingest.ps1` が両方をセットで設定する。粗窓の保持幅は 34 時間のままで、自前の `ingest` の主力は `/persistence`。確認は起動・名乗り・復元まで (常駐の流れでの発火・採点はまだ無い)。詳細は ROADMAP_BRIEF.md 2026-11-30
+- [ ] **次**: 予定は空。保留・提案は量チャネル (C7)・窓要約履歴の窓数上限 (C11)。仮想ストリームの常設 (F3) は未着手
 
 現在テスト計 839 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
 

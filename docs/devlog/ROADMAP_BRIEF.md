@@ -7632,3 +7632,22 @@ C41 の後のレビューで起票された項目 (台帳 C42) を、手元で�
 起票の完了条件にあった「全グループが unscored なら偽」は採らなかった。off のときは分ける前で真ならグループが全部 unscored でも真で、on だけ意味を変えないため。`globalStats.stdDev` は分ける前の判定のまま (全 pass なら 0)。`SnapshotPackage.referenceUsable` の説明に追記。
 
 **試験** (+1、全体 839、全 green): curator で、1 ジョブが 0.5 を含み別ジョブが失敗する窓で `referenceUsable: true`・`unscoredGroups: ["job-unit"]`・dip は `job-e2e` だけ。off は従来どおり盲目で全グループ unscored、全ジョブが 0.5 なら盲目、pass/fail だけなら C18 のまま。C41 の flaky の試験にも `referenceUsable: true` を足した。
+
+## 2026-11-30 — C43: 常駐の受け手で C39・C41 を有効にし、保持幅は 34 時間のままにする
+
+**user 決定**: 常駐の `ingest` 受け手 (3001) で `LIGHTHOUSE_RELATIVE_BURST=1` (C39) と `LIGHTHOUSE_ALL_PASS_NULL=1` (C41) をセットで有効にする。粗窓の保持幅は 34 時間のままで、自前の `ingest` の主力は `/persistence` とする。どちらの線も自前の流れでは未測定で、値は動かしていない。
+
+**きっかけ**: 受け手は動いていたが、最後の受信が 11-28 10:15 (4 ビルド) で止まっていた。C39〜C42 の作業中の試験は 1 件も届いていない。
+この日の `npm test` (839 件、全 green) は、受け手を再起動せずに届いた (4 → 5 ビルド、events 3,376 → 4,215)。受け手が受信できない状態のままだったわけではない。
+当時の送り手側に `LIGHTHOUSE_INGEST_URL` が無かった (常設より前に開いたエディタ・shell) 可能性が高いが、当時の実行ログが無く原因は確定していない。受け手も 11-28 10:12 に起動したまま (C39 より前のコード) だった。
+
+**変更**: `run-lighthouse-ingest.ps1` に環境変数 2 行と冒頭の説明。サーバのコードは変えていない。`-KeepHours` (168、保存ファイルの話) は粗窓の保持幅とは別物で、そのまま。
+
+**確認** (タスク `dcp-lighthouse-ingest` から再起動。`dist` は同じ日の `npm test` でビルドしたもの):
+- 起動ログに両方の値と basis。`/status` に `relativeBurst`・`allPassNull` (どちらも「not measured on the ingested build stream」)
+- `restored 5 builds (5 persistence announcements)`。`builds.jsonl` のハッシュと `/persistence` の応答は再起動の前後で同一
+- 粗窓は `referenceCoverage: 0`、相対の同時多発は `blind: true` (`refWindows` 0)。`allPassNull.live` は replays 0
+
+**読み**: 確かめたのは起動と名乗りまでで、常駐の流れで C39 の発火・C41 の採点はまだ起きていない (配線そのものは C39・C41 で 3011 の Prow で確認済み)。
+台帳の提案にあった「4 件以上の同時失敗は C39 → C41 が担う」は、参照が足りているときだけ成り立つ。C39 は判定できる参照が 8 窓 (参照は直前の 30 窓) 溜まるまで盲目で、散発的に走らせる流れでは間が空くたびにそこへ戻る。
+その間も固定 10 件の同時多発は参照を使わずに発火する (旧プロセスのログでは、粗窓の参照が盲目のまま `coarse burst (10 failed)` で replay が出ている)。続く失敗は `/persistence` が受け持つ。

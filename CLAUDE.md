@@ -19,7 +19,7 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-11-29、C42 まで)
+## 現在地 (2026-11-30、C43 まで)
 
 - **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 839 件
 - **実データ較正期間 (Wikimedia / OTel、第 1〜5 段階) は完了**。収集は 2026-11-17 に停止 (タスク無効化・データ保持)。未使用の保留期間は無い
@@ -38,15 +38,17 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 - **C38 (2026-11-28)**: `LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=N` (opt-in、保持 34 時間未満は拒否) で、起動時に N 時間より古いビルドを先頭行のチェックポイント (検出器の状態・名乗り・通算・再送の記憶) へ畳む。
   ただ消すと続いている連続失敗を二度名乗るため。常駐は 168 時間で有効・タスク `dcp-lighthouse-ingest` (ログオン時) に登録・`LIGHTHOUSE_INGEST_URL` を常設
 - **C39 (2026-11-28)**: `LIGHTHOUSE_RELATIVE_BURST=1` (opt-in、`test-stream` のみ) で C34 の相対の同時多発を本番の粗窓に載せ、その窓も `#regroup` で自動 replay。SSE・`/status` の `relativeBurst` が値・「この流れでは未測定」・盲目かを名乗る。
-  Prow 89 日を本番の配線に流して C34 の数えと窓・件数が一致 (`run-prow-c39-report`)。全 pass の参照では届いた replay がジョブ別に盲目 (帰属は C18)。常駐の受け手では未有効
+  Prow 89 日を本番の配線に流して C34 の数えと窓・件数が一致 (`run-prow-c39-report`)。全 pass の参照では届いた replay がジョブ別に盲目 (帰属は C18)。常駐の受け手では C43 で有効
 - **C40 (2026-11-28)**: `CurationOptions.exactBinaryTail` (opt-in) で 2 値の窓を件数によらず厳密な Beta-Binomial の mid-p で読む (`betaBinomialTail`、外向きの漸化式・証明できるときだけ打ち切り)。
   既定は gate の z が 2,000 → 2,001 件で跳ねる (失敗 3 件で −3.96 → −13.29)。`selection.exactBinaryTail` で名乗る。本番の配線には未投入
 - **C18 (2026-11-29)**: `CurationOptions.allPassBinaryNull` (opt-in、C40 を内側で有効にする) で全 pass かつ {0,1} の参照を厳密な帰無で採点 (述語 `referenceYardstick` 1 つ・`minFailures` 2 未満の dip は `allPassNull` に名乗る・step は検定しない)。
   探索 (Prow 89 日) で線を決めてコミットし、未使用の 11-16〜11-27 で 16/16 成立 (`run-prow-c18-report --confirm`)。ジョブ別 1 時間窓の盲目を 0 にし誤発火は増えないが、全 pass の参照の上の得は確認範囲では現れず、e2e の 1 試験の植え込みは C40 の分で 9/20 → 5/20
 - **C41 (2026-11-29)**: `LIGHTHOUSE_ALL_PASS_NULL=1` (opt-in、`test-stream` のみ) で C18 を自動の `#regroup` replay だけに配線 (`replayComparator` が view で選ぶ。粗窓・RuleBrain の replay は出荷のまま)。replay の SSE と `/status` の `allPassNull` が線・「この流れでは未測定」・採点数と抑止数を名乗る。
-  1 試験の回帰の捕捉が落ちるのは user 判断で受け入れ。常駐の受け手では未有効
+  1 試験の回帰の捕捉が落ちるのは user 判断で受け入れ。常駐の受け手では C43 で有効
 - **C42 (2026-11-29)**: 全 pass の帰無でグループ別のとき、package の `referenceUsable` を「採点できたグループがあれば真」にした (1 ジョブの {0,1} 以外の窓で、別ジョブの dip が立つのに盲目と名乗っていた。Prow と `ingest` では起きない)
-- **次**: 台帳 `## 予定` は空。提案は C43 (常駐の受け手で C39・C41 を有効にするか・粗窓の保持幅、user 判断)。保留・提案は C7 量チャネル・C11 履歴窓数上限。詳細は `docs/roadmap.md`
+- **C43 (2026-11-30)**: 常駐の受け手 (`run-lighthouse-ingest.ps1`) で C39・C41 をセットで有効にした (user 決定)。粗窓の保持幅は 34 時間のままで、自前の `ingest` の主力は `/persistence`。
+  確認は起動・名乗り・復元まで。散発実行では間が空くたびに C39 も盲目に戻り (参照 8 窓が要る)、常駐の流れでの発火・採点はまだ無い
+- **次**: 台帳 `## 予定` は空。保留・提案は C7 量チャネル・C11 履歴窓数上限。詳細は `docs/roadmap.md`
 - 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |
