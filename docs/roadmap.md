@@ -4,7 +4,9 @@
 
 ## 予定
 
-(なし。提案は C11)
+- [ ] C45
+
+(提案は C11・C46〜C48)
 
 ## 閉じた項目
 
@@ -197,3 +199,61 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
+
+### C45. 決定の型ごとの可逆性宣言と、審議の生出力の永続保存 (F3・Curated Brain の前提)
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-10-08 (守る作法 2・3)・2026-11-02 (2) (足りない箇所 D)・2026-12-03。2026-12-03 user 決定。
+F3 (仮想ストリーム / 予測制御) と Curated Brain (curator 起点の LLM レンズ選択) の両方に共通する前提を、API 課金ゼロ・既定出力不変の opt-in で先に固める。
+
+- 背景: 2026-08-18 の実測で LLM の誤提案の大半は戻せる `replayRequest` に集中し、散文の規律はチャネル別の証拠バーにならなかった。可逆か断定かの境界はプロンプトではなくコード側で型ごとに宣言する。また `ClaudeBrain` の審議の生出力は現在メモリ内の `DeliberationRecord` だけで永続化されておらず、後からレンズやゲートを変えて再生できない
+- 方針:
+  1. `brain-adapter.ts` に決定の型ごとの可逆性 (`DECISION_REVERSIBILITY` / `reversibilityOf`: `replayRequest` = `"reversible"`、`rerouteSchema` / `quarantine` / `schemaUpdate` = `"assertive"`、`noAction` = `"noop"`) を 1 か所で宣言する (コピーを作らない)。`ShadowBrain.getSummary()` と `GET /brain` (`BRAIN_MODE=claude`) で可逆・断定別の件数を読めるようにする
+  2. `brain-log.ts` (`LIGHTHOUSE_BRAIN_LOG=<path>`、opt-in・`BRAIN_MODE=claude` 専用、`rule` や `LIGHTHOUSE_SOURCE !== "mock"` 等との不正組合せは起動時に拒否) を新設し、`ClaudeBrain` の各審議 (`version: 1`・`recordedAt`・`snapshotTs`・`latencyMs`・`prompt`・`rawAnswer`・`answerMeta`・`decisions`・`rejected`・`unparseable`・`error`・`discarded`) を 1 行 1 審議の JSONL (fsync) に追記する。末尾の改行なし書きかけ行は切り落として `droppedTailBytes` を報告、途中の壊れた行は読み込みで拒否する (`ingest-log.ts` と同じ規律)
+  3. 記録済み JSONL を API 呼び出しゼロで任意の `replayScope`・`lensGate` へ通し直し、決定・棄却数・可逆性別の集計を返すオフライン再生関数 (`replayBrainLog`) を用意する
+
+#### 完了条件
+- [ ] `brain-adapter.ts` に `DECISION_REVERSIBILITY` (`reversible` / `assertive` / `noop`) と `reversibilityOf` が 1 か所で定義され、`ShadowBrain.getSummary()` と `GET /brain` (`BRAIN_MODE=claude`) が可逆性別の集計 (`byReversibility`) を返す。既定の `BRAIN_MODE=rule` の `/brain` 応答 (`{ mode: "rule" }`) と `mock`・`test-stream` の既定出力は不変
+- [ ] `brain-log.ts` (`parseBrainLogPath`・`BrainLog`・`replayBrainLog`) が `LIGHTHOUSE_BRAIN_LOG=<path>` で `ClaudeBrain` の審議の生出力 (`prompt`・`rawAnswer`・`answerMeta`・`decisions`・`error`・`discarded`) を fsync 付き JSONL に追記し、`BRAIN_MODE=claude` 以外での指定は起動時に拒否する (`index.ts`)
+- [ ] `BrainLog.load()` が末尾の未完行を切り落として `droppedTailBytes` を報告し、途中の壊れた行を拒否する。書き込み失敗時は `onError` 等で警告し、黙って捨てない
+- [ ] `replayBrainLog` が保存済み JSONL を異なる `lensGate` で API 呼び出しゼロのまま再パースし、棄却数と可逆性別の件数の変化を再現できることを試験で固定する
+- [ ] 全単体試験 (新規試験込み、スタブ `AskFn` のみで課金ゼロ)・`docs:check` が通り、`README.md`・`CLAUDE.md`・`docs/devlog/ROADMAP_BRIEF.md` を更新する
+
+### C46. curator 起点のレンズ選択 (Curated Brain) を shadow で配線する
+状態: 提案
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-08-18 (追測定・分業方針)・2026-12-03、`CLAUDE.md` (Brain の不変条件)。前提: `C45`。
+「発火 (いつ異常か) は curator、LLM にはレンズ選択だけを渡す。σ やタイル判定語彙をプロンプトに入れない (転写の罠)」という 2026-08-18 の設計方針を、まず課金ゼロのスタブ試験で動く shadow アダプタとして実装する。
+
+- 背景: 現在の `ClaudeBrain` (`claude-brain.ts`) は生の 5 tick 移動平均を読んで自分で異常判定まで行っており、QUIET でも 27 回中 10 回何か提案していた (2026-08-18 shadow 実走)。ただし同日 (続々) の分解では、断定的な誤警報は 4.5% (1/22) で curator の設計値 4.55% と同水準で、多かったのは戻せる `replayRequest` の提案だった。一方 `SnapshotPackage` の発火・MDE (`sensitivity`)・`unscoredGroups`・`$F` の較正状態 (`ForecastMonitor`) はすでに揃っている
+- 案:
+  1. curator が異常タイルまたは相対同時多発を挙げたときにだけ起動する opt-in の shadow モード (既定の `RuleBrain` と現行 `BRAIN_MODE=claude` は不変) を追加する
+  2. プロンプトには「現在のレンズ・窓幅・保持範囲・利用可能な軸 (`window_ms` / `group_by` / `downsample_factor` / `decay`)・MDE・参照の健全性」だけを渡し、σ やタイル判定は渡さない。LLM が提案できる型は `C45` の `reversible` (`replayRequest`) に限定し、既存の `validateObserveParams` / `lensGate` を関所とする
+  3. まずスタブ `AskFn` で全経路 (発火時のみ審議・非発火時は 0 回・不正レンズ棄却・`C45` ログ再生) を単体試験で固定し、実課金測定 (準備済みの `curated_context` アーム実行や shadow 実走) は別途予算を決めて行う
+- user が決めること: `C45` の後に Curated Brain を shadow で起こすか、実課金測定まで含めるか。決定になったら完了条件を付ける
+
+### C47. `$F` 予測区間の読み手と仮想ストリームの常設 (F3: 楽観・基準・悲観の並走)
+状態: 提案
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-10-08 (F3)・2026-10-24・2026-11-02 (2) (足りない箇所 C・次の 3 手の 3)・2026-12-03。前提: `C45`。
+F2 (`forecast.ts`) と C5 (`forecast-monitor.ts`) で整った `$F` の kriging 予測区間と較正常時監視に最初の「読み手」を与え、DCP の予測制御パターン (楽観・基準・悲観の仮想 shadow 並走) を較正つき・opt-in で常設する。
+
+- 背景: `$F` は作られ採点され表示され、較正は `ForecastMonitor` (C5) が常時見ているが、`$F` を読んで決定するものは無い (2026-11-02 (2) 足りない箇所 C)。いきなり自動制御に繋ぐのではなく、まず「仮想ストリームの生成・事前警報の計測・可視化」を `virtual: true` の独立軸で検証するのが着実
+- 案:
+  1. `$F` の行 (`ForecastRow` の平均と分散) から作る予測区間をもとに楽観・基準・悲観の 3 シナリオを並走評価する仮想チャネル (全出力に `virtual: true` を必須化、実観測の package には混ぜない) を opt-in で追加する
+  2. `ForecastMonitor` (C5) が `healthy` のときだけ「悲観シナリオが目標水準を割る」等の事前名乗りを出し、`blind`・`overconfident` のときは沈黙ではなく「較正未達のため仮想判定を停止」と名乗る
+  3. まず記録済み実データ (Wikimedia) と合成ストリームのハーネスで「実異常より何窓早く名乗るか・誤名乗り率が設計値内か」を事前登録基準で測ってから、`/forecast`・SSE・dashboard へ載せる
+- user が決めること: F3 をどの対象データ・閾値で測るか (モック / 記録済み Wikimedia / 1 時間窓の試験流)。決定になったら完了条件を付ける
+
+### C48. 自前 `ingest` の日常運用を他プロジェクトへ広げ、実蓄積の初回読みと畳み込みを検証する
+状態: 提案
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-11-28 (5)(8)・2026-11-30 (C43)・2026-12-03。前提だった `C44` (Windows の `sh` 解決) は 2026-12-03 に閉じた。
+すでに常駐稼働している `ingest` 受け手 (ポート 3001、2026-12-03 時点で 12 ビルド蓄積・C39/C41 有効) を日常開発で効く状態へ育て、未確認のまま残っている実地確認項目をまとめて回収する。
+
+- 背景: C36 (flaky 履歴札)・C39 (相対同時多発の破線タイル)・C41 (`allPassNull` 注記) の UI はブラウザ目視が未実施で、C38 の 168 時間チェックポイント畳み込みも最古ビルド (`2026-11-28`) が 168 時間を越える `2026-12-05` 以降に初めて実走する。また `package.json` が既定で `lighthouse-test.mjs` を通っているのは `dcp-lighthouse` のみで、他プロジェクトの蓄積がまだ少ない
+- 案:
+  1. `agent-hub` 等よく開発するプロジェクトの試験実行も `LIGHTHOUSE_INGEST_URL` 経由で常時送れる形に整える (リポジトリ側に最小の変更を入れるか、共通の実行ラッパーにするかは user 判断)
+  2. `2026-12-05` 以降 (最古ビルドが 168 時間超) の再起動で、C38 の実機 `builds.jsonl` 初回チェックポイント畳み込みと復元一致を確認する
+  3. 実ブラウザで dashboard を開き、C36・C39・C41 の描画を目視確認して記録する
+  4. 蓄積が溜まった時点 (例: 各ジョブ 10 ビルド以上) で `/persistence` の flaky 履歴・C39・C41 の自前ストリームでの振る舞いを初読して `ROADMAP_BRIEF.md` に記録する
+- user が決めること: 他プロジェクト側 (`agent-hub` 等) の `package.json` を書き換えてよいか、外からのラッパーに留めるか。決定になったら完了条件を付ける
