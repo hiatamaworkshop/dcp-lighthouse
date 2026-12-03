@@ -20,6 +20,40 @@ export type BrainDecisionType =
   | "quarantine"      // isolate flaky agent/test
   | "noAction";
 
+/**
+ * Whether a decision can be taken back (ROADMAP C45).
+ *
+ * - `reversible`: re-observes retained raw data through another lens. Nothing
+ *   about the stream changes; a wrong one costs a replay and is gone.
+ * - `assertive`: says something about the world (an agent is bad, a domain's
+ *   target is wrong) that an outer action layer would act on.
+ * - `noop`: the absence of an action.
+ *
+ * Declared here, once, in code rather than in a prompt: on 2026-08-18 most of
+ * the LLM's wrong proposals were reversible replayRequests, and prose asking
+ * the model to be careful did not become a per-channel bar of evidence. Every
+ * reader (ShadowBrain's tally, /brain, the brain log's replay) calls
+ * `reversibilityOf` — no copies.
+ */
+export type DecisionReversibility = "reversible" | "assertive" | "noop";
+
+export const DECISION_REVERSIBILITY: Readonly<Record<BrainDecisionType, DecisionReversibility>> = {
+  replayRequest: "reversible",
+  rerouteSchema: "assertive",
+  quarantine: "assertive",
+  schemaUpdate: "assertive",
+  noAction: "noop",
+};
+
+export function reversibilityOf(d: BrainDecisionType | BrainDecision): DecisionReversibility {
+  return DECISION_REVERSIBILITY[typeof d === "string" ? d : d.type];
+}
+
+/** A zeroed count per reversibility class. */
+export function emptyReversibilityTally(): Record<DecisionReversibility, number> {
+  return { reversible: 0, assertive: 0, noop: 0 };
+}
+
 export interface BrainDecision {
   type: BrainDecisionType;
   reason: string;

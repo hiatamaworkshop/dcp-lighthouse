@@ -19,9 +19,9 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-11-30、C43 まで)
+## 現在地 (2026-12-03、C45 まで)
 
-- **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 839 件
+- **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 856 件
 - **実データ較正期間 (Wikimedia / OTel、第 1〜5 段階) は完了**。収集は 2026-11-17 に停止 (タスク無効化・データ保持)。未使用の保留期間は無い
 - **いまの実データは公開 CI の試験結果 (Kubernetes Prow、`data/prow/`)**。1 時間窓 × 参照 30 窓の構成 (`LIGHTHOUSE_PROFILE=test-stream`)・
   持続の名乗り (`/persistence`)・粗窓発火からのグループ別自動 replay まで本番配線済み (C12〜C28)。`mock` が既定で従来のまま
@@ -50,7 +50,9 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
   確認は起動・名乗り・復元まで。散発実行では間が空くたびに C39 も盲目に戻り (参照 8 窓が要る)、常駐の流れでの発火・採点はまだ無い
 - **C44 (2026-12-03)**: 送り手 `lighthouse-test.mjs` は、送るときだけ Windows で PATH に `sh` が無ければ Git の `usr\bin` を先頭に足す (名乗る)。
   PowerShell から送ると `sh` を起こす試験が落ち、偽の持続の名乗りが立っていた。なお `/persistence` は名乗りの**履歴**で、後で通っても消えない
-- **次**: 台帳 `## 予定` は空。提案は C11 履歴窓数上限だけ (C7 量チャネルは 2026-12-02 に却下)。詳細は `docs/roadmap.md`
+- **C45 (2026-12-03)**: 決定の型ごとの可逆性 (`DECISION_REVERSIBILITY` / `reversibilityOf`、`replayRequest` だけが `reversible`) を `brain-adapter.ts` の 1 か所で宣言し、`ShadowBrain` の通算と `/brain` が読む。
+  `LIGHTHOUSE_BRAIN_LOG=<path>` (opt-in、`BRAIN_MODE=claude` のみ) で `ClaudeBrain` の審議の生出力を JSONL に残し、`replayBrainLog` で API 呼び出しゼロのまま別の関所に通し直せる。C46・C47 の前提
+- **次**: 台帳 `## 予定` は空。提案は C11・C46 (Curated Brain を shadow で)・C47 (F3 の仮想ストリーム)・C48 (自前 `ingest` の実地化)。詳細は `docs/roadmap.md`
 - 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |
@@ -72,7 +74,7 @@ npm test                          # tsc && node --test "dist/*.test.js" (scripts
 - `npm test` は **`dist/*.test.js` を指定**する。ディレクトリ指定だと `dist/index.js` (実サーバ) が起動して `EADDRINUSE` になる
 - `npm test` は送り手 `scripts/lighthouse-test.mjs` を通る (C37)。`LIGHTHOUSE_INGEST_URL` があるときだけ結果を灯台へ送る。node の試験の中から node の試験を起こすときは `NODE_TEST_CONTEXT` を消す (残すと子が親へ報告する形で走る)
 - `BRAIN_MODE=claude` は **実課金の API 呼び出し**が走る (既定は `rule`)。配線確認は `ANTHROPIC_BASE_URL` のスタブで課金ゼロにできる
-- 環境変数: `LIGHTHOUSE_PROFILE=mock|test-stream` / `LIGHTHOUSE_SOURCE=mock|prow|ingest` (`prow` は記録済み Prow を仮想時計再生、`ingest` は `POST /ingest/build` で JSON / JUnit XML 投入) / `LIGHTHOUSE_PERSIST_HISTORY=N` (持続の名乗りに flaky の履歴、C36・opt-in) / `LIGHTHOUSE_INGEST_LOG=<path>` (`ingest` の受理ビルドを再起動をまたいで保つ、C37・opt-in) / `LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=N` (その古い部分をチェックポイントへ畳む、C38・opt-in) / `LIGHTHOUSE_RELATIVE_BURST=1` (相対の同時多発で自動 replay、C39・opt-in・`test-stream` のみ) / `LIGHTHOUSE_ALL_PASS_NULL=1` (`#regroup` の replay を全 pass の帰無で採点、C41・opt-in・`test-stream` のみ) / `PORT` (既定 3001)
+- 環境変数: `LIGHTHOUSE_PROFILE=mock|test-stream` / `LIGHTHOUSE_SOURCE=mock|prow|ingest` (`prow` は記録済み Prow を仮想時計再生、`ingest` は `POST /ingest/build` で JSON / JUnit XML 投入) / `LIGHTHOUSE_PERSIST_HISTORY=N` (持続の名乗りに flaky の履歴、C36・opt-in) / `LIGHTHOUSE_INGEST_LOG=<path>` (`ingest` の受理ビルドを再起動をまたいで保つ、C37・opt-in) / `LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=N` (その古い部分をチェックポイントへ畳む、C38・opt-in) / `LIGHTHOUSE_RELATIVE_BURST=1` (相対の同時多発で自動 replay、C39・opt-in・`test-stream` のみ) / `LIGHTHOUSE_ALL_PASS_NULL=1` (`#regroup` の replay を全 pass の帰無で採点、C41・opt-in・`test-stream` のみ) / `LIGHTHOUSE_BRAIN_LOG=<path>` (`ClaudeBrain` の審議の生出力を残す、C45・opt-in・`BRAIN_MODE=claude` のみ) / `PORT` (既定 3001)
 - ブラウザでの実地確認は skill `run-lighthouse`、Wikimedia 収集器の運用は skill `wiki-collector-ops`
 
 ---
@@ -115,7 +117,7 @@ server/src/      Node.js / TypeScript
   coarse-replay-trigger.ts   粗窓の発火 → group_by agentId の replay を自動発火 ($Q 行 `#regroup`)
   ── ドメイン (Phase 1) ──
   mock-stream-generator.ts / testor-adapter.ts / bitpos.ts
-  brain-adapter.ts (interface) / rule-brain.ts (primary) / claude-brain.ts (LLM) / shadow-brain.ts (併走)
+  brain-adapter.ts (interface・決定の可逆性) / rule-brain.ts (primary) / claude-brain.ts (LLM) / shadow-brain.ts (併走) / brain-log.ts (C45 審議の記録と再生)
   dashboard.ts (SSE bridge・制御 API・POST /ingest/build) / index.ts (起動) / prow-live.ts (記録流の再生口) / ingest-build.ts (C30 リアルタイム投入) / ingest-log.ts (C37 受理ビルドの追記保存)
   ── 実データ (検証ハーネス・レポート。起動口は run-*.ts) ──
   wikimedia-collector.ts / otlp-receiver.ts / otel-flag-schedule.ts / real-data-harness.ts / range-coverage.ts

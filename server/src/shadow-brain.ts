@@ -24,7 +24,8 @@
  * the instrument — the mistake the §12 re-analysis found the first time round.
  */
 
-import type { BrainAdapter, BrainDecision } from "./brain-adapter.js";
+import type { BrainAdapter, BrainDecision, DecisionReversibility } from "./brain-adapter.js";
+import { emptyReversibilityTally, reversibilityOf } from "./brain-adapter.js";
 import type { STSnapshot } from "./testor-adapter.js";
 
 export interface ShadowEntry {
@@ -57,6 +58,11 @@ export interface ShadowSummary {
   /** Subjects (agentId/domain) either side named, for a quick eyeball comparison. */
   primarySubjects: string[];
   shadowSubjects: string[];
+  /** The same counts by `reversibilityOf` (ROADMAP C45), per side. */
+  byReversibility: {
+    primary: Record<DecisionReversibility, number>;
+    shadow: Record<DecisionReversibility, number>;
+  };
   /** Errors thrown by the shadow and swallowed (see observe/decide). */
   shadowErrors: number;
   /** Decisions recorded in total, and how many of those the log still holds. */
@@ -150,6 +156,10 @@ export class ShadowBrain implements BrainAdapter {
       shadow: { ...this.totals.shadow.types },
       primarySubjects: [...this.totals.primary.subjects].sort(),
       shadowSubjects: [...this.totals.shadow.subjects].sort(),
+      byReversibility: {
+        primary: { ...this.totals.primary.reversibility },
+        shadow: { ...this.totals.shadow.reversibility },
+      },
       shadowErrors: this.shadowErrors,
       recorded: this.recorded,
       retained: this.log.length,
@@ -159,6 +169,7 @@ export class ShadowBrain implements BrainAdapter {
   private record(source: "primary" | "shadow", decision: BrainDecision): void {
     const tally = this.totals[source];
     tally.types[decision.type] = (tally.types[decision.type] ?? 0) + 1;
+    tally.reversibility[reversibilityOf(decision)]++;
     const subject = subjectOf(decision);
     if (subject !== null) tally.subjects.add(subject);
     this.recorded++;
@@ -186,10 +197,11 @@ export class ShadowBrain implements BrainAdapter {
 interface Tally {
   types: Record<string, number>;
   subjects: Set<string>;
+  reversibility: Record<DecisionReversibility, number>;
 }
 
 function emptyTally(): Tally {
-  return { types: {}, subjects: new Set() };
+  return { types: {}, subjects: new Set(), reversibility: emptyReversibilityTally() };
 }
 
 function resetIfPossible(brain: BrainAdapter): void {

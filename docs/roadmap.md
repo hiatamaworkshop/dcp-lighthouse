@@ -4,12 +4,16 @@
 
 ## 予定
 
-- [ ] C45
-
-(提案は C11・C46〜C48)
+(予定は空。提案は C11・C46〜C48)
 
 ## 閉じた項目
 
+- [x] C45 決定の型ごとの可逆性宣言と、審議の生出力の永続保存 (2026-12-03、user 決定。記録は ROADMAP_BRIEF の 2026-12-03（2）の節)
+  - `brain-adapter.ts` の `DECISION_REVERSIBILITY` / `reversibilityOf` (`replayRequest` = `reversible`、`rerouteSchema`・`quarantine`・`schemaUpdate` = `assertive`、`noAction` = `noop`) を 1 か所で宣言。`ShadowBrain.getSummary().byReversibility` (両側) と `GET /brain` (`BRAIN_MODE=claude`) の `tally.byReversibility` が読む。`rule` の `/brain` は `{ mode: "rule" }` のまま
+  - `ClaudeBrain` に `onDeliberation` (審議ごとの `DeliberationTrace`: prompt・rawAnswer・answerMeta・decisions・rejected・unparseable・error・discarded・replayScope)。投げても `onError` へ回り審議は止めない。reset() に捨てられた答えも `discarded: true` で渡す
+  - `brain-log.ts`: `LIGHTHOUSE_BRAIN_LOG=<path>` (`BRAIN_MODE=claude` かつ `LIGHTHOUSE_SOURCE=mock` 以外は起動時に拒否) で 1 行 1 審議を fsync 追記。起動時に読み、末尾の未完行は切って `droppedTailBytes` を名乗り、途中の壊れた行は起動を拒否。書けなければ `onError` で警告し `/brain` の `brainLog.writeFailures` に数える
+  - `replayBrainLog`: 記録済みの答えを API 呼び出しゼロで別の `lensGate` / `replayScope` に通し直し、記録時と再パースの決定数・棄却数・型別・可逆性別を並べる
+  - 確認: 試験 843 → 856 件 (スタブ `AskFn` のみ)。スタブの `ANTHROPIC_BASE_URL` で本番の配線を走らせ、JSONL への記録・`/brain`・再起動での未完行の切り落とし・静的な関所だけでの再生 (本番の関所が拒んだ median のレンズ 7 件が戻る) を確認
 - [x] C44 送り手が Windows で、どのシェルから起こしても `sh` を引けるようにする (2026-12-03、user 依頼)
   - `server/scripts/lighthouse-test.mjs` `withSh`: 送るときだけ、Windows で PATH に `sh.exe` が無ければ Git の `usr\bin` (`git --exec-path` の 3 つ上) を PATH の先頭に足し、stderr の 1 行で名乗る。見つからなければ「`sh` が無い」と名乗って走らせる。未設定は素通しのまま
   - 先頭にしたのは、その `sh` が起こす nvm の `npm` (bash スクリプト) が `bash` を引くため。末尾では System32 の WSL の `bash.exe` が当たり C126 の 5 件は落ちたままだった (実測)。`find`・`sort` なども Git のものが先になるのは Git Bash と同じ
@@ -199,24 +203,6 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C45. 決定の型ごとの可逆性宣言と、審議の生出力の永続保存 (F3・Curated Brain の前提)
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-10-08 (守る作法 2・3)・2026-11-02 (2) (足りない箇所 D)・2026-12-03。2026-12-03 user 決定。
-F3 (仮想ストリーム / 予測制御) と Curated Brain (curator 起点の LLM レンズ選択) の両方に共通する前提を、API 課金ゼロ・既定出力不変の opt-in で先に固める。
-
-- 背景: 2026-08-18 の実測で LLM の誤提案の大半は戻せる `replayRequest` に集中し、散文の規律はチャネル別の証拠バーにならなかった。可逆か断定かの境界はプロンプトではなくコード側で型ごとに宣言する。また `ClaudeBrain` の審議の生出力は現在メモリ内の `DeliberationRecord` だけで永続化されておらず、後からレンズやゲートを変えて再生できない
-- 方針:
-  1. `brain-adapter.ts` に決定の型ごとの可逆性 (`DECISION_REVERSIBILITY` / `reversibilityOf`: `replayRequest` = `"reversible"`、`rerouteSchema` / `quarantine` / `schemaUpdate` = `"assertive"`、`noAction` = `"noop"`) を 1 か所で宣言する (コピーを作らない)。`ShadowBrain.getSummary()` と `GET /brain` (`BRAIN_MODE=claude`) で可逆・断定別の件数を読めるようにする
-  2. `brain-log.ts` (`LIGHTHOUSE_BRAIN_LOG=<path>`、opt-in・`BRAIN_MODE=claude` 専用、`rule` や `LIGHTHOUSE_SOURCE !== "mock"` 等との不正組合せは起動時に拒否) を新設し、`ClaudeBrain` の各審議 (`version: 1`・`recordedAt`・`snapshotTs`・`latencyMs`・`prompt`・`rawAnswer`・`answerMeta`・`decisions`・`rejected`・`unparseable`・`error`・`discarded`) を 1 行 1 審議の JSONL (fsync) に追記する。末尾の改行なし書きかけ行は切り落として `droppedTailBytes` を報告、途中の壊れた行は読み込みで拒否する (`ingest-log.ts` と同じ規律)
-  3. 記録済み JSONL を API 呼び出しゼロで任意の `replayScope`・`lensGate` へ通し直し、決定・棄却数・可逆性別の集計を返すオフライン再生関数 (`replayBrainLog`) を用意する
-
-#### 完了条件
-- [ ] `brain-adapter.ts` に `DECISION_REVERSIBILITY` (`reversible` / `assertive` / `noop`) と `reversibilityOf` が 1 か所で定義され、`ShadowBrain.getSummary()` と `GET /brain` (`BRAIN_MODE=claude`) が可逆性別の集計 (`byReversibility`) を返す。既定の `BRAIN_MODE=rule` の `/brain` 応答 (`{ mode: "rule" }`) と `mock`・`test-stream` の既定出力は不変
-- [ ] `brain-log.ts` (`parseBrainLogPath`・`BrainLog`・`replayBrainLog`) が `LIGHTHOUSE_BRAIN_LOG=<path>` で `ClaudeBrain` の審議の生出力 (`prompt`・`rawAnswer`・`answerMeta`・`decisions`・`error`・`discarded`) を fsync 付き JSONL に追記し、`BRAIN_MODE=claude` 以外での指定は起動時に拒否する (`index.ts`)
-- [ ] `BrainLog.load()` が末尾の未完行を切り落として `droppedTailBytes` を報告し、途中の壊れた行を拒否する。書き込み失敗時は `onError` 等で警告し、黙って捨てない
-- [ ] `replayBrainLog` が保存済み JSONL を異なる `lensGate` で API 呼び出しゼロのまま再パースし、棄却数と可逆性別の件数の変化を再現できることを試験で固定する
-- [ ] 全単体試験 (新規試験込み、スタブ `AskFn` のみで課金ゼロ)・`docs:check` が通り、`README.md`・`CLAUDE.md`・`docs/devlog/ROADMAP_BRIEF.md` を更新する
 
 ### C46. curator 起点のレンズ選択 (Curated Brain) を shadow で配線する
 状態: 提案

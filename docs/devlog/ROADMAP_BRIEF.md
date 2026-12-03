@@ -7668,3 +7668,19 @@ Phase 0/1・実データ較正 (第 1〜5 段階)・公開 CI 実流検証 (C12�
 - **`C46` (L3 次段階: Curated Brain、前提 `C45`)**: 2026-08-18 の分業方針 (発火は curator、LLM には σ やタイル判定を渡さずレンズ選択だけを渡し、提案は可逆な `replayRequest` に限る) を shadow アダプタとして実装。まずスタブ `AskFn` で課金ゼロのまま全経路を試験で固定し、実課金測定 (`curated_context` アーム含む) は別途予算判断とする
 - **`C47` (F3: `$F` の読み手と仮想ストリーム常設、前提 `C45`)**: F2 (`forecast.ts`) と C5 (`forecast-monitor.ts`) の予測区間から楽観・基準・悲観の 3 シナリオを `virtual: true` の独立軸で並走させ、`ForecastMonitor` が `healthy` のときだけ事前名乗りを出す (未較正時は盲目を申告)。まずハーネスで先読み幅と誤名乗り率を事前登録で測ってから本番へ載せる
 - **`C48` (自前 `ingest` 運用の実地化、前提だった `C44` は同日に閉じた、上の柱と並走可能)**: 他プロジェクトへの送り手拡張、168 時間経過 (`2026-12-05` 以降) 後の C38 実機初回チェックポイント畳み込み確認、未実施のまま残る C36/C39/C41 の実ブラウザ目視確認、および自前蓄積での初回読みをまとめて回収する
+
+## 2026-12-03 (2) — C45: 決定の型ごとの可逆性宣言と、`ClaudeBrain` の審議の生出力の永続保存
+
+C46 (Curated Brain) と C47 (F3) の共通の前提を、課金ゼロ・既定出力不変の opt-in で入れた。
+
+**可逆性はコードで 1 か所に宣言する**。2026-08-18 の分解で、LLM の誤提案の大半は戻せる `replayRequest` で、断定的な誤警報は 1/22 だった。散文で「慎重に」と頼んでもチャネル別の証拠の物差しにはならなかったので、境界をプロンプトではなく `brain-adapter.ts` の `DECISION_REVERSIBILITY` に置いた (`replayRequest` = `reversible`、`rerouteSchema`・`quarantine`・`schemaUpdate` = `assertive`、`noAction` = `noop`)。読み手は `reversibilityOf` を呼ぶ 3 か所 (`ShadowBrain` の通算・`/brain`・ログの再生) だけで、コピーは作らない。C46 で LLM に許す型を `reversible` に絞るときもこれを引く。
+
+**審議の生出力を残す**。これまで `ClaudeBrain` の審議はメモリ内の `DeliberationRecord` (シナリオごと・prompt なし) だけで、終われば読めず、関所を変えたらどうなったかを知るには実課金の再走が要った。`onDeliberation` の継ぎ目を足し、`LIGHTHOUSE_BRAIN_LOG=<path>` で 1 行 1 審議 (`version: 1`・`recordedAt`・`snapshotTs`・`latencyMs`・`replayScope`・`prompt`・`rawAnswer`・`answerMeta`・`decisions`・`rejected`・`unparseable`・`error`・`discarded`) を fsync で追記する。規律は `ingest-log.ts` と同じ (末尾の未完行は切って名乗り、途中の壊れた行は起動を拒否)。書けなかった行は `onError` で警告し `/brain` の `brainLog.writeFailures` に数える — 黙って欠けたログは「静かなモデル」に見える。
+
+- reset() に捨てられた答えも `discarded: true` で残す。課金はされており、抜くと切り替えの速い走行が静かな走行に見える。再生は既定でこれを除く (`includeDiscarded`)
+- `onDeliberation` が投げても審議の失敗 (`stats.failures`) には数えず、`onError` へ回す。記録は Brain の読み手で、決定の経路ではない
+- `parseBrainLogPath` は `BRAIN_MODE=claude` かつ `LIGHTHOUSE_SOURCE=mock` 以外を起動時に拒否する (誰も書かないファイルを作らない)
+
+**再生** (`replayBrainLog`): 記録済みの `rawAnswer` を `parseBrainAnswer` に別の `lensGate` / `replayScope` で通し直し、記録時と再パースの決定数・棄却数・型別・可逆性別を並べる。API は呼ばない。
+
+確認: 試験 843 → 856 件 (新規 13 件、スタブ `AskFn` のみ)。スタブの Messages API を `ANTHROPIC_BASE_URL` に置いて本番の配線を `BRAIN_MODE=claude` で走らせ、JSONL に審議が残ること・`/brain` の `tally.byReversibility` と `brainLog`・再起動での未完行の切り落とし (17 バイト) を確認した。その 7 審議を静的な関所 (`validateObserveParams`) だけで再生すると、本番の関所 (`refuseUnrunnableLens`、参照ゾーンを疎化しているので median を拒む) が落とした median のレンズ 7 件が戻る (棄却 7 → 0、`reversible` 7 → 14)。実の答えでの再生はまだ無い (実課金の走行をしていない)。

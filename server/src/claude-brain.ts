@@ -110,6 +110,41 @@ export interface ClaudeBrainOptions {
    * wrong (the blindness/silence distinction the curator draws elsewhere).
    */
   onError?: (err: Error) => void;
+  /**
+   * Called once per deliberation that came back, answered or failed, with what
+   * went in and what came out (ROADMAP C45). The seam `brain-log.ts` writes to
+   * disk, so a run's deliberations can be put through another lens gate later
+   * without a second API call. Also called for answers a reset() superseded
+   * (`discarded: true`): they were billed, and leaving them out of the record
+   * would make a fast-switching run look like a quiet one.
+   *
+   * A throw here is reported through `onError` and goes no further — the
+   * record is a reader of the Brain, not a part of its decision path.
+   */
+  onDeliberation?: (trace: DeliberationTrace) => void;
+}
+
+/**
+ * Everything one deliberation took in and gave back (ROADMAP C45). Unlike
+ * `DeliberationRecord` (the in-memory, per-scenario view) it carries the
+ * prompt and the parse's own counts, which is what a later replay needs.
+ */
+export interface DeliberationTrace {
+  snapshotTs: number;
+  latencyMs: number;
+  /** The $Q scope a replayRequest in this answer was written against. */
+  replayScope: string;
+  prompt: string;
+  /** "" when the call failed. */
+  rawAnswer: string;
+  answerMeta?: AskMeta;
+  /** As parsed at the time, noAction included. Empty when the call failed. */
+  decisions: BrainDecision[];
+  rejected: number;
+  unparseable: boolean;
+  error?: string;
+  /** True when a reset() superseded this deliberation before its answer arrived. */
+  discarded: boolean;
 }
 
 /**
@@ -434,6 +469,7 @@ export class ClaudeBrain implements BrainAdapter {
   private readonly lensGate: (lens: QObserveParams) => void;
   private readonly clockFn: () => number;
   private readonly onError?: (err: Error) => void;
+  private readonly onDeliberation?: (trace: DeliberationTrace) => void;
 
   private history: STSnapshot[] = [];
   /** Decisions that have arrived and not yet been drained by decide(). */
@@ -476,6 +512,7 @@ export class ClaudeBrain implements BrainAdapter {
     this.lensGate = opts.lensGate ?? validateObserveParams;
     this.clockFn = opts.clockFn ?? Date.now;
     this.onError = opts.onError;
+    this.onDeliberation = opts.onDeliberation;
   }
 
   observe(snapshot: STSnapshot): void {
@@ -569,6 +606,16 @@ export class ClaudeBrain implements BrainAdapter {
     return renderBrainPrompt(this.history, this.observationTicks);
   }
 
+  /** Hands a trace to `onDeliberation`; its failure is reported, never thrown into the deliberation. */
+  private trace(t: DeliberationTrace): void {
+    if (this.onDeliberation === undefined) return;
+    try {
+      this.onDeliberation(t);
+    } catch (err) {
+      this.onError?.(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
   private async deliberate(snapshot: STSnapshot): Promise<void> {
     const generation = this.generation;
     this.inFlight = true;
@@ -588,6 +635,12 @@ export class ClaudeBrain implements BrainAdapter {
       // the model had nothing to say.
       if (generation !== this.generation) {
         this.stats.discarded++;
+        const parsed = parseBrainAnswer(answer, this.replayScope, this.lensGate);
+        this.trace({
+          snapshotTs: snapshot.ts, latencyMs: this.clockFn() - startedAt, replayScope: this.replayScope, prompt,
+          rawAnswer: answer, ...(answerMeta !== undefined ? { answerMeta } : {}),
+          ...parsed, discarded: true,
+        });
         return;
       }
       const { decisions, rejected, unparseable } = parseBrainAnswer(answer, this.replayScope, this.lensGate);
@@ -608,12 +661,18 @@ export class ClaudeBrain implements BrainAdapter {
       }
       this.arrived.push(...actionable);
 
+      const latencyMs = this.clockFn() - startedAt;
       this.deliberations.push({
         snapshotTs: snapshot.ts,
-        latencyMs: this.clockFn() - startedAt,
+        latencyMs,
         decisions,
         rawAnswer: answer,
         ...(answerMeta !== undefined ? { answerMeta } : {}),
+      });
+      this.trace({
+        snapshotTs: snapshot.ts, latencyMs, replayScope: this.replayScope, prompt,
+        rawAnswer: answer, ...(answerMeta !== undefined ? { answerMeta } : {}),
+        decisions, rejected, unparseable, discarded: false,
       });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -622,13 +681,19 @@ export class ClaudeBrain implements BrainAdapter {
       // was running. Only the per-scenario RECORD is withheld.
       this.stats.failures++;
       this.onError?.(error);
-      if (generation !== this.generation) {
+      const latencyMs = this.clockFn() - startedAt;
+      const discarded = generation !== this.generation;
+      this.trace({
+        snapshotTs: snapshot.ts, latencyMs, replayScope: this.replayScope, prompt,
+        rawAnswer: "", decisions: [], rejected: 0, unparseable: false, error: error.message, discarded,
+      });
+      if (discarded) {
         this.stats.discarded++;
         return;
       }
       this.deliberations.push({
         snapshotTs: snapshot.ts,
-        latencyMs: this.clockFn() - startedAt,
+        latencyMs,
         decisions: [],
         rawAnswer: "",
         error: error.message,

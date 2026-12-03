@@ -345,9 +345,10 @@ Phase 0 + Phase 1 実装完了。以後の工程は L1–L5 に再編済み — 
 - [x] **全 pass の帰無を本番の自動 replay へ** (2026-11-29、C41) — `LIGHTHOUSE_ALL_PASS_NULL=1` (opt-in、`test-stream` のみ) で、自動の `#regroup` replay だけを C18 の帰無で採点し、参照が全 pass のジョブを `unscoredGroups` に落とさない。粗窓と RuleBrain の replay は従来のまま。replay の SSE と `/status` の `allPassNull` が線・「この流れでは未測定」・採点数と抑止数を名乗る。C40 込みなので 1 試験の回帰の捕捉は落ちる (user 判断で受け入れ)。詳細は ROADMAP_BRIEF.md 2026-11-29 (3)
 - [x] **グループ別の全 pass の帰無の `referenceUsable`** (2026-11-29、C42) — 1 ジョブの窓に {0,1} 以外が混ざると、別ジョブの dip が立つのに package が盲目と名乗る食い違いを直した (採点できたグループがあれば真)。Prow と `ingest` は pass/fail だけなので今の流れでは起きない。詳細は ROADMAP_BRIEF.md 2026-11-29 (4)
 - [x] **常駐の受け手で C39・C41 を有効化** (2026-11-30、C43) — `run-lighthouse-ingest.ps1` が両方をセットで設定する。粗窓の保持幅は 34 時間のままで、自前の `ingest` の主力は `/persistence`。確認は起動・名乗り・復元まで (常駐の流れでの発火・採点はまだ無い)。詳細は ROADMAP_BRIEF.md 2026-11-30
-- [ ] **次**: 予定は空。提案は窓要約履歴の窓数上限 (C11) だけ (C7 は却下)。仮想ストリームの常設 (F3) は未着手
+- [x] **決定の可逆性と審議の記録** (2026-12-03、C45) — 決定の型ごとの可逆性 (`replayRequest` = 可逆・`rerouteSchema`/`quarantine`/`schemaUpdate` = 断定・`noAction`) を `brain-adapter.ts` の 1 か所で宣言し、`GET /brain` の `tally.byReversibility` で読む。`LIGHTHOUSE_BRAIN_LOG=<path>` (opt-in、`BRAIN_MODE=claude` のみ) で `ClaudeBrain` の審議の生出力 (prompt・答え・stop_reason・決定・失敗) を JSONL に残し、`replayBrainLog` で API 呼び出しゼロのまま別の関所に通し直せる。詳細は ROADMAP_BRIEF.md 2026-12-03 (2)
+- [ ] **次**: 予定は空。提案は C11・C46 (Curated Brain)・C47 (F3 の仮想ストリーム)・C48 (自前 `ingest` の実地化)
 
-現在テスト計 839 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
+現在テスト計 856 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
 
 ## 実データ較正期間の運用
 
@@ -432,6 +433,16 @@ curl -s http://localhost:3001/brain
 # llm:    生涯カウンタ (deliberations / unparseable / refusals / truncated / discarded / rejectedProposals)
 # tally:  primary と shadow の走行中の決定タリー (log の trim を受けない実数)
 # recent: 直近 5 審議の stop_reason と決定型
+# tally.byReversibility: 可逆 (replayRequest) / 断定 (reroute・quarantine・schemaUpdate) / noop 別の件数 (C45)
+# brainLog: LIGHTHOUSE_BRAIN_LOG の書いた行数と書けなかった数 (未設定なら null)
+```
+
+`LIGHTHOUSE_BRAIN_LOG=<path>` で審議を残しておくと、あとで別の関所に通し直せる (API は呼ばない):
+
+```js
+import { BrainLog, replayBrainLog } from "./dist/brain-log.js";
+const { records } = new BrainLog("data/brain.jsonl").load();
+replayBrainLog(records, { lensGate: myGate });  // recorded と replay の棄却数・可逆性別を並べる
 ```
 
 環境変数:
@@ -450,6 +461,7 @@ curl -s http://localhost:3001/brain
 | `PORT` | `3001` | ダッシュボード / HTTP API の待受ポート (0〜65535 の整数) |
 | `CLAUDE_BRAIN_MODEL` | `claude-sonnet-5` | 実測済みは `claude-sonnet-5` / `claude-sonnet-4-6` |
 | `CLAUDE_BRAIN_INTERVAL_MS` | `15000` | 審議の下限間隔 (支出ガード) |
+| `LIGHTHOUSE_BRAIN_LOG` | (未設定) | パス。`BRAIN_MODE=claude` (したがって `LIGHTHOUSE_SOURCE=mock`) のときだけ指定可 (それ以外は起動時に落ちる)。`ClaudeBrain` の審議ごとに prompt・生の答え・`answerMeta`・決定・棄却数・失敗・reset で捨てたか を 1 行で追記 (fsync)。起動時に読み、末尾の書きかけの行は切り落として名乗り、途中の壊れた行は起動を拒否。書けなければ警告して `/brain` の `brainLog.writeFailures` に数える (C45、`brain-log.ts`)。未設定ならメモリだけ (従来どおり) |
 
 `BRAIN_MODE=claude` は**実課金**。キー未設定・不正な `BRAIN_MODE` は起動時に落ちる。
 

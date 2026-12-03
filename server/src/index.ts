@@ -38,6 +38,7 @@ import { ForecastMonitor } from "./forecast-monitor.js";
 import { RuleBrain } from "./rule-brain.js";
 import { BRAIN_ANSWER_SCHEMA, ClaudeBrain } from "./claude-brain.js";
 import { ShadowBrain } from "./shadow-brain.js";
+import { BrainLog, parseBrainLogPath } from "./brain-log.js";
 import { makeAnthropicAsk } from "./anthropic-ask.js";
 import { DashboardServer, isReroutedAgentBacked, LIVE_REFERENCE_WINDOW_COUNT } from "./dashboard.js";
 import type { ResettableBrain } from "./brain-adapter.js";
@@ -327,6 +328,13 @@ const coarseReplayTrigger = profile.name !== "mock" ? new CoarseReplayTrigger({ 
  */
 const BRAIN_MODE = process.env.BRAIN_MODE ?? "rule";
 const CLAUDE_BRAIN_MODEL = process.env.CLAUDE_BRAIN_MODEL ?? "claude-sonnet-5";
+/**
+ * LIGHTHOUSE_BRAIN_LOG=<path> (ROADMAP C45, opt-in, BRAIN_MODE=claude on the mock source only): every
+ * ClaudeBrain deliberation — prompt, raw answer, stop reason, decisions, error — is appended to this
+ * JSONL so it can be re-read under another lens gate with no API call (brain-log.ts's replayBrainLog).
+ * Refused at boot with any other mode or source, where nothing would write to it.
+ */
+const brainLogPath = parseBrainLogPath(process.env.LIGHTHOUSE_BRAIN_LOG, BRAIN_MODE, LIGHTHOUSE_SOURCE);
 /** Floor between deliberations. 15s at TICK_MS=1000 is one call per 15 ticks. */
 const CLAUDE_BRAIN_INTERVAL_MS = Number(process.env.CLAUDE_BRAIN_INTERVAL_MS ?? 15_000);
 
@@ -416,11 +424,27 @@ if (BRAIN_MODE === "claude") {
     // symptom, until the stop_reason travels with it.
     onMeta: (meta) => claudeBrain?.noteAnswerMeta(meta),
   });
+  // Loaded once at boot so a damaged log refuses the start instead of being appended to, and an
+  // unterminated last line is cut before the first new one lands after it.
+  const brainLog =
+    brainLogPath !== undefined
+      ? new BrainLog(resolvePath(brainLogPath), {
+          onError: (err) => console.warn(`[brain-log] write FAILED, this deliberation is not on disk: ${err.message}`),
+        })
+      : undefined;
+  if (brainLog !== undefined) {
+    const loaded = brainLog.load();
+    console.log(
+      `[brain-log] ${brainLog.path}: ${loaded.records.length} deliberation(s) on file` +
+        (loaded.droppedTailBytes > 0 ? `, cut an unterminated last line (${loaded.droppedTailBytes} bytes)` : ""),
+    );
+  }
   claudeBrain = new ClaudeBrain({
     askFn,
     lensGate: refuseUnrunnableLens,
     minIntervalMs: CLAUDE_BRAIN_INTERVAL_MS,
     onError: (err) => console.warn(`[shadow] deliberation failed: ${err.message}`),
+    ...(brainLog !== undefined ? { onDeliberation: (t) => void brainLog.record(t) } : {}),
   });
   claudeBrainRef = claudeBrain;
   shadowBrain = new ShadowBrain(ruleBrain, claudeBrain, {
@@ -438,6 +462,8 @@ if (BRAIN_MODE === "claude") {
     llm: llm.getStats(),
     /** Run tallies for both sides. Only `primary` was ever applied. */
     tally: shadow.getSummary(),
+    /** LIGHTHOUSE_BRAIN_LOG (C45): null when unset. */
+    brainLog: brainLog?.status() ?? null,
     /** Newest first: the shape of what the model actually said, for eyeballing. */
     recent: llm
       .getDeliberations()
