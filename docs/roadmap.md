@@ -4,10 +4,16 @@
 
 ## 予定
 
-(予定は空。提案は C11・C46〜C48)
+(予定は空。提案は C11・C47・C48)
 
 ## 閉じた項目
 
+- [x] C46 curator 起点のレンズ選択 (Curated Brain) を shadow で配線する (2026-12-03、user 依頼。スタブのみで課金ゼロ、実課金の測定は含めない。記録は ROADMAP_BRIEF の 2026-12-03（3）の節)
+  - `curated-brain.ts` の `CuratedPlanner` を `ClaudeBrain` の新しい継ぎ目 `planner` に差す。支出ガード・in-flight の閂・reset・C45 のログは `ClaudeBrain` のまま共有
+  - 発火は curator: live の package に baseline 以外のタイルか相対の同時多発があるときだけ審議し、同じ領域 (タイルの絶対時刻) は 2 度訊かない。訊かなかった tick は `/brain` の `planner` (`quiet`・`repeated`・`planned`) に数える
+  - プロンプトはレンズ・窓幅・span・保持範囲・`group_by` に使えるキー・MDE・参照の健全性だけ。タイル・z・σ・形の名前は渡さない (試験で漏れを固定)。答えは `reversible` と `noAction` に限り、断定型は拒否して `outOfChannel` に数える。replay の span は curator の span をコードが入れる
+  - `BRAIN_MODE=curated` (shadow のみ・`mock` のみ・`LIGHTHOUSE_BRAIN_LOG` 可)。C45 のログは `allowedTypes` と `span` を記録し、`replayBrainLog` が同じ読み方で再生する
+  - 確認: 試験 856 → 865 件。スタブの API で本番の配線を走らせ、静かな 34 tick で呼び出し 0、AR で 3 回・RC で 4 回、断定型は全部 `outOfChannel`。実モデルでの測定 (準備済みの `curated_context` アームや shadow の実走) は未実施で、予算を決めて別に起こす
 - [x] C45 決定の型ごとの可逆性宣言と、審議の生出力の永続保存 (2026-12-03、user 決定。記録は ROADMAP_BRIEF の 2026-12-03（2）の節)
   - `brain-adapter.ts` の `DECISION_REVERSIBILITY` / `reversibilityOf` (`replayRequest` = `reversible`、`rerouteSchema`・`quarantine`・`schemaUpdate` = `assertive`、`noAction` = `noop`) を 1 か所で宣言。`ShadowBrain.getSummary().byReversibility` (両側) と `GET /brain` (`BRAIN_MODE=claude`) の `tally.byReversibility` が読む。`rule` の `/brain` は `{ mode: "rule" }` のまま
   - `ClaudeBrain` に `onDeliberation` (審議ごとの `DeliberationTrace`: prompt・rawAnswer・answerMeta・decisions・rejected・unparseable・error・discarded・replayScope)。投げても `onError` へ回り審議は止めない。reset() に捨てられた答えも `discarded: true` で渡す
@@ -203,19 +209,6 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C46. curator 起点のレンズ選択 (Curated Brain) を shadow で配線する
-状態: 提案
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-08-18 (追測定・分業方針)・2026-12-03、`CLAUDE.md` (Brain の不変条件)。前提: `C45`。
-「発火 (いつ異常か) は curator、LLM にはレンズ選択だけを渡す。σ やタイル判定語彙をプロンプトに入れない (転写の罠)」という 2026-08-18 の設計方針を、まず課金ゼロのスタブ試験で動く shadow アダプタとして実装する。
-
-- 背景: 現在の `ClaudeBrain` (`claude-brain.ts`) は生の 5 tick 移動平均を読んで自分で異常判定まで行っており、QUIET でも 27 回中 10 回何か提案していた (2026-08-18 shadow 実走)。ただし同日 (続々) の分解では、断定的な誤警報は 4.5% (1/22) で curator の設計値 4.55% と同水準で、多かったのは戻せる `replayRequest` の提案だった。一方 `SnapshotPackage` の発火・MDE (`sensitivity`)・`unscoredGroups`・`$F` の較正状態 (`ForecastMonitor`) はすでに揃っている
-- 案:
-  1. curator が異常タイルまたは相対同時多発を挙げたときにだけ起動する opt-in の shadow モード (既定の `RuleBrain` と現行 `BRAIN_MODE=claude` は不変) を追加する
-  2. プロンプトには「現在のレンズ・窓幅・保持範囲・利用可能な軸 (`window_ms` / `group_by` / `downsample_factor` / `decay`)・MDE・参照の健全性」だけを渡し、σ やタイル判定は渡さない。LLM が提案できる型は `C45` の `reversible` (`replayRequest`) に限定し、既存の `validateObserveParams` / `lensGate` を関所とする
-  3. まずスタブ `AskFn` で全経路 (発火時のみ審議・非発火時は 0 回・不正レンズ棄却・`C45` ログ再生) を単体試験で固定し、実課金測定 (準備済みの `curated_context` アーム実行や shadow 実走) は別途予算を決めて行う
-- user が決めること: `C45` の後に Curated Brain を shadow で起こすか、実課金測定まで含めるか。決定になったら完了条件を付ける
 
 ### C47. `$F` 予測区間の読み手と仮想ストリームの常設 (F3: 楽観・基準・悲観の並走)
 状態: 提案

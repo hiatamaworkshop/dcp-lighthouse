@@ -39,17 +39,17 @@ export interface BrainLogLoad {
 }
 
 /**
- * Reads `LIGHTHOUSE_BRAIN_LOG`. Unset or empty = no log. Only `BRAIN_MODE=claude` deliberates, and it
+ * Reads `LIGHTHOUSE_BRAIN_LOG`. Unset or empty = no log. Only `BRAIN_MODE=claude` / `curated` deliberates, and it
  * runs only on the mock source; with anything else the log would be read by nothing, so the boot
  * refuses it rather than leave an empty file that looks like a quiet model.
  */
 export function parseBrainLogPath(raw: string | undefined, brainMode: string, source: string): string | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
-  if (brainMode !== "claude") {
-    throw new Error(`LIGHTHOUSE_BRAIN_LOG records ClaudeBrain's deliberations and is read only with BRAIN_MODE=claude, got BRAIN_MODE=${brainMode}`);
+  if (brainMode !== "claude" && brainMode !== "curated") {
+    throw new Error(`LIGHTHOUSE_BRAIN_LOG records ClaudeBrain's deliberations and is read only with BRAIN_MODE=claude or curated, got BRAIN_MODE=${brainMode}`);
   }
   if (source !== "mock") {
-    throw new Error(`LIGHTHOUSE_BRAIN_LOG needs BRAIN_MODE=claude, which runs only with LIGHTHOUSE_SOURCE=mock, got LIGHTHOUSE_SOURCE=${source}`);
+    throw new Error(`LIGHTHOUSE_BRAIN_LOG needs BRAIN_MODE=${brainMode}, which runs only with LIGHTHOUSE_SOURCE=mock, got LIGHTHOUSE_SOURCE=${source}`);
   }
   return raw.trim();
 }
@@ -71,6 +71,12 @@ function checkRecord(raw: unknown, lineNo: number, path: string): BrainLogRecord
   if (typeof r.discarded !== "boolean") fail("discarded");
   if (!Array.isArray(r.decisions)) fail("decisions");
   if (r.error !== undefined && typeof r.error !== "string") fail("error");
+  if (r.outOfChannel !== undefined && (typeof r.outOfChannel !== "number" || !Number.isFinite(r.outOfChannel))) fail("outOfChannel");
+  if (r.allowedTypes !== undefined && (!Array.isArray(r.allowedTypes) || r.allowedTypes.some((t) => typeof t !== "string"))) fail("allowedTypes");
+  if (r.span !== undefined) {
+    const sp = r.span as Record<string, unknown> | null;
+    if (typeof sp !== "object" || sp === null || typeof sp.fromTs !== "number" || typeof sp.toTs !== "number") fail("span");
+  }
   return raw as BrainLogRecord;
 }
 
@@ -175,6 +181,8 @@ export interface BrainLogReplayOptions {
 export interface BrainLogTally {
   decisions: number;
   rejected: number;
+  /** Of `rejected`, types the record's plan did not allow (C46). */
+  outOfChannel: number;
   unparseable: number;
   byType: Partial<Record<BrainDecisionType, number>>;
   byReversibility: Record<DecisionReversibility, number>;
@@ -186,6 +194,7 @@ export interface BrainLogReplayEntry {
   snapshotTs: number;
   decisions: BrainDecision[];
   rejected: number;
+  outOfChannel: number;
   unparseable: boolean;
   /** Re-parsed minus recorded, per entry. */
   rejectedDelta: number;
@@ -206,12 +215,13 @@ export interface BrainLogReplay {
 }
 
 function emptyTally(): BrainLogTally {
-  return { decisions: 0, rejected: 0, unparseable: 0, byType: {}, byReversibility: emptyReversibilityTally() };
+  return { decisions: 0, rejected: 0, outOfChannel: 0, unparseable: 0, byType: {}, byReversibility: emptyReversibilityTally() };
 }
 
-function addTo(t: BrainLogTally, decisions: readonly BrainDecision[], rejected: number, unparseable: boolean): void {
+function addTo(t: BrainLogTally, decisions: readonly BrainDecision[], rejected: number, outOfChannel: number, unparseable: boolean): void {
   t.decisions += decisions.length;
   t.rejected += rejected;
+  t.outOfChannel += outOfChannel;
   if (unparseable) t.unparseable++;
   for (const d of decisions) {
     t.byType[d.type] = (t.byType[d.type] ?? 0) + 1;
@@ -237,15 +247,20 @@ export function replayBrainLog(records: readonly BrainLogRecord[], opts: BrainLo
   records.forEach((r, index) => {
     if (r.error !== undefined) { out.skippedErrors++; return; }
     if (r.discarded && opts.includeDiscarded !== true) { out.skippedDiscarded++; return; }
-    const parsed = parseBrainAnswer(r.rawAnswer, opts.replayScope ?? r.replayScope, lensGate);
+    // Read the answer as the deliberation did (C46): the same allowed types, the same span.
+    const parsed = parseBrainAnswer(r.rawAnswer, opts.replayScope ?? r.replayScope, lensGate, {
+      ...(r.allowedTypes !== undefined ? { allowedTypes: r.allowedTypes } : {}),
+      ...(r.span !== undefined ? { span: r.span } : {}),
+    });
     out.replayed++;
-    addTo(out.recorded, r.decisions, r.rejected, r.unparseable);
-    addTo(out.replay, parsed.decisions, parsed.rejected, parsed.unparseable);
+    addTo(out.recorded, r.decisions, r.rejected, r.outOfChannel ?? 0, r.unparseable);
+    addTo(out.replay, parsed.decisions, parsed.rejected, parsed.outOfChannel, parsed.unparseable);
     out.entries.push({
       index,
       snapshotTs: r.snapshotTs,
       decisions: parsed.decisions,
       rejected: parsed.rejected,
+      outOfChannel: parsed.outOfChannel,
       unparseable: parsed.unparseable,
       rejectedDelta: parsed.rejected - r.rejected,
     });

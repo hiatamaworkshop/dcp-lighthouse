@@ -346,9 +346,10 @@ Phase 0 + Phase 1 実装完了。以後の工程は L1–L5 に再編済み — 
 - [x] **グループ別の全 pass の帰無の `referenceUsable`** (2026-11-29、C42) — 1 ジョブの窓に {0,1} 以外が混ざると、別ジョブの dip が立つのに package が盲目と名乗る食い違いを直した (採点できたグループがあれば真)。Prow と `ingest` は pass/fail だけなので今の流れでは起きない。詳細は ROADMAP_BRIEF.md 2026-11-29 (4)
 - [x] **常駐の受け手で C39・C41 を有効化** (2026-11-30、C43) — `run-lighthouse-ingest.ps1` が両方をセットで設定する。粗窓の保持幅は 34 時間のままで、自前の `ingest` の主力は `/persistence`。確認は起動・名乗り・復元まで (常駐の流れでの発火・採点はまだ無い)。詳細は ROADMAP_BRIEF.md 2026-11-30
 - [x] **決定の可逆性と審議の記録** (2026-12-03、C45) — 決定の型ごとの可逆性 (`replayRequest` = 可逆・`rerouteSchema`/`quarantine`/`schemaUpdate` = 断定・`noAction`) を `brain-adapter.ts` の 1 か所で宣言し、`GET /brain` の `tally.byReversibility` で読む。`LIGHTHOUSE_BRAIN_LOG=<path>` (opt-in、`BRAIN_MODE=claude` のみ) で `ClaudeBrain` の審議の生出力 (prompt・答え・stop_reason・決定・失敗) を JSONL に残し、`replayBrainLog` で API 呼び出しゼロのまま別の関所に通し直せる。詳細は ROADMAP_BRIEF.md 2026-12-03 (2)
-- [ ] **次**: 予定は空。提案は C11・C46 (Curated Brain)・C47 (F3 の仮想ストリーム)・C48 (自前 `ingest` の実地化)
+- [x] **Curated Brain を shadow で** (2026-12-03、C46) — `BRAIN_MODE=curated` は、curator が live の package に旗を立てたとき (baseline 以外のタイル・相対の同時多発、同じ領域は 1 回) だけ LLM に訊き、プロンプトにはレンズ・span・保持・軸・MDE・参照の健全性だけを渡す (タイル・z・σ は渡さない)。答えは可逆な `replayRequest` と `noAction` に限り、断定型は `outOfChannel` に数えて捨てる。replay の span は curator のもの。スタブの API で配線を確認 (静穏 0 回・AR 3 回)。実モデルの測定は未実施。詳細は ROADMAP_BRIEF.md 2026-12-03 (3)
+- [ ] **次**: 予定は空。提案は C11・C47 (F3 の仮想ストリーム)・C48 (自前 `ingest` の実地化)
 
-現在テスト計 856 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
+現在テスト計 865 件、全 green。作業の単位と判断待ちは [docs/roadmap.md](docs/roadmap.md)。
 
 ## 実データ較正期間の運用
 
@@ -422,6 +423,7 @@ Windows で常駐させるなら、タスクスケジューラの action を
 ```sh
 npm run dev                                  # BRAIN_MODE=rule (既定)。RuleBrain 単独
 ANTHROPIC_API_KEY=sk-... BRAIN_MODE=claude npm run dev   # ClaudeBrain を shadow 併走
+ANTHROPIC_API_KEY=sk-... BRAIN_MODE=curated npm run dev  # curator の旗でだけ訊き、レンズだけ選ばせる (C46)
 ```
 
 shadow モードでは **RuleBrain の決定だけが適用され**、ClaudeBrain の提案は
@@ -449,7 +451,7 @@ replayBrainLog(records, { lensGate: myGate });  // recorded と replay の棄却
 
 | | 既定 | |
 |---|---|---|
-| `BRAIN_MODE` | `rule` | `rule` \| `claude` |
+| `BRAIN_MODE` | `rule` | `rule` \| `claude` \| `curated`。`curated` は `claude` と同じモデル・キー・間隔・`LIGHTHOUSE_BRAIN_LOG` で、curator の旗でだけ審議し可逆な提案だけを受ける shadow (C46、`curated-brain.ts`)。`/brain` に `planner` (`quiet`・`repeated`・`planned`) と `llm.outOfChannel` |
 | `LIGHTHOUSE_PROFILE` | `mock` | `mock` \| `test-stream`。`test-stream` は CI の試験結果向け (1 時間窓・参照 30 窓・鮮度ゾーン 34 時間・package に失敗数と同時多発)。モックの 50 件/秒を流すと 34 時間分を保持するのでメモリが要る。未知の名前は起動時に落ちる (`stream-profile.ts`) |
 | `LIGHTHOUSE_SOURCE` | `mock` | `mock` \| `prow` \| `ingest`。`prow` は `LIGHTHOUSE_PROFILE=test-stream` のときのみ指定可 (`PROW_REPLAY_FROM` / `PROW_REPLAY_TO` 必須、`PROW_REPLAY_SPEED` 既定 `3600`・上限 `7200`・C26、`PROW_DIR` / `PROW_JOBS` 任意、`prow-live.ts`)。`ingest` も `LIGHTHOUSE_PROFILE=test-stream` のときのみ指定可で、`POST /ingest/build` (JSON または `Content-Type: application/xml` で JUnit XML + `?job=...&commit=...`) を有効化し `RetentionBuffer` と `/persistence` へ流す (C30、`ingest-build.ts`)。同じ `job` + `buildId` の再送は `409` |
 | `LIGHTHOUSE_RELATIVE_BURST` | (未設定) | `1` だけ。`LIGHTHOUSE_PROFILE=test-stream` のときのみ指定可 (それ以外・`1` 以外は起動時に落ちる)。本番の粗窓の package に C34 の `relativeFailures` (参照 30 窓のトリム平均 + 3×scale・最小 3 件・参照 8 窓未満は盲目) を載せ、その窓も `#regroup` で自動 replay する。SSE と `/status` の `relativeBurst` に値・「Treeherder・Prow で決めた値で、この流れでは未測定」・直近の live package の盲目と発火を載せる (C39、`coarse-replay-trigger.ts`)。未設定なら出力は従来のまま |
@@ -461,7 +463,7 @@ replayBrainLog(records, { lensGate: myGate });  // recorded と replay の棄却
 | `PORT` | `3001` | ダッシュボード / HTTP API の待受ポート (0〜65535 の整数) |
 | `CLAUDE_BRAIN_MODEL` | `claude-sonnet-5` | 実測済みは `claude-sonnet-5` / `claude-sonnet-4-6` |
 | `CLAUDE_BRAIN_INTERVAL_MS` | `15000` | 審議の下限間隔 (支出ガード) |
-| `LIGHTHOUSE_BRAIN_LOG` | (未設定) | パス。`BRAIN_MODE=claude` (したがって `LIGHTHOUSE_SOURCE=mock`) のときだけ指定可 (それ以外は起動時に落ちる)。`ClaudeBrain` の審議ごとに prompt・生の答え・`answerMeta`・決定・棄却数・失敗・reset で捨てたか を 1 行で追記 (fsync)。起動時に読み、末尾の書きかけの行は切り落として名乗り、途中の壊れた行は起動を拒否。書けなければ警告して `/brain` の `brainLog.writeFailures` に数える (C45、`brain-log.ts`)。未設定ならメモリだけ (従来どおり) |
+| `LIGHTHOUSE_BRAIN_LOG` | (未設定) | パス。`BRAIN_MODE=claude` / `curated` (したがって `LIGHTHOUSE_SOURCE=mock`) のときだけ指定可 (それ以外は起動時に落ちる)。`ClaudeBrain` の審議ごとに prompt・生の答え・`answerMeta`・決定・棄却数・失敗・reset で捨てたか を 1 行で追記 (fsync)。起動時に読み、末尾の書きかけの行は切り落として名乗り、途中の壊れた行は起動を拒否。書けなければ警告して `/brain` の `brainLog.writeFailures` に数える (C45、`brain-log.ts`)。未設定ならメモリだけ (従来どおり) |
 
 `BRAIN_MODE=claude` は**実課金**。キー未設定・不正な `BRAIN_MODE` は起動時に落ちる。
 

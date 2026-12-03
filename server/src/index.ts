@@ -39,6 +39,7 @@ import { RuleBrain } from "./rule-brain.js";
 import { BRAIN_ANSWER_SCHEMA, ClaudeBrain } from "./claude-brain.js";
 import { ShadowBrain } from "./shadow-brain.js";
 import { BrainLog, parseBrainLogPath } from "./brain-log.js";
+import { CURATED_ANSWER_SCHEMA, CuratedPlanner } from "./curated-brain.js";
 import { makeAnthropicAsk } from "./anthropic-ask.js";
 import { DashboardServer, isReroutedAgentBacked, LIVE_REFERENCE_WINDOW_COUNT } from "./dashboard.js";
 import type { ResettableBrain } from "./brain-adapter.js";
@@ -389,7 +390,28 @@ let brain: ResettableBrain = ruleBrain;
 /** Backs GET /brain. Left undefined under BRAIN_MODE=rule (see dashboard.ts). */
 let brainDiagnostics: (() => unknown) | undefined;
 
-if (BRAIN_MODE === "claude") {
+/**
+ * BRAIN_MODE=curated (ROADMAP C46): the same ClaudeBrain in the same shadow seat, with a planner —
+ * the curator's live package decides when to ask (a non-baseline tile or a relative burst, once per
+ * flagged span), the prompt carries the lens context but no verdict, and only reversible decisions
+ * are accepted. Same model, key, spend guard and LIGHTHOUSE_BRAIN_LOG as `claude`.
+ */
+let curatedPlanner: CuratedPlanner | undefined;
+if (BRAIN_MODE === "curated") {
+  curatedPlanner = new CuratedPlanner({
+    // `dashboard` is declared further down; this runs only from the tick loop, after it exists.
+    packageAt: (ts) => dashboard.livePackage(ts),
+    lens: () => registry.getObserve("test_result:v1", "coarse") ?? {},
+    retention: () => {
+      const referenceMs = buffer.getReferenceWindowMs();
+      return { freshMs: buffer.getRetentionWindowMs(), ...(referenceMs !== undefined ? { referenceMs } : {}) };
+    },
+    // The keys testEventExtractor puts on every event.
+    groupKeys: ["agentId", "domain"],
+  });
+}
+
+if (BRAIN_MODE === "claude" || BRAIN_MODE === "curated") {
   // README の「opus を指定してはいけない」をコード側で強制する。claude-opus-5 は
   // このプロンプトを 11/11 で拒否する (2026-08-18) ので、指定を許すと 15 秒ごとに
   // 0 トークンの refusal を積むだけのサーバが立ち上がる。不正な BRAIN_MODE と同じく
@@ -417,7 +439,7 @@ if (BRAIN_MODE === "claude") {
     // prose "respond with ONLY a JSON object" was the pre-structured-outputs
     // form of this). parseBrainAnswer stays as it is: a refusal still arrives
     // as an empty string and has to be counted, schema or no schema.
-    responseSchema: BRAIN_ANSWER_SCHEMA,
+    responseSchema: curatedPlanner !== undefined ? CURATED_ANSWER_SCHEMA : BRAIN_ANSWER_SCHEMA,
     // Without this a refusal — Opus 5 declines this prompt outright, 11/11 on
     // 2026-08-18 — arrives as an empty string and is counted as "the model
     // could not write JSON". Two very different findings, one indistinguishable
@@ -445,6 +467,7 @@ if (BRAIN_MODE === "claude") {
     minIntervalMs: CLAUDE_BRAIN_INTERVAL_MS,
     onError: (err) => console.warn(`[shadow] deliberation failed: ${err.message}`),
     ...(brainLog !== undefined ? { onDeliberation: (t) => void brainLog.record(t) } : {}),
+    ...(curatedPlanner !== undefined ? { planner: curatedPlanner } : {}),
   });
   claudeBrainRef = claudeBrain;
   shadowBrain = new ShadowBrain(ruleBrain, claudeBrain, {
@@ -455,7 +478,9 @@ if (BRAIN_MODE === "claude") {
   const shadow = shadowBrain;
   const llm = claudeBrain;
   brainDiagnostics = () => ({
-    mode: "claude",
+    mode: BRAIN_MODE,
+    /** BRAIN_MODE=curated (C46): ticks found quiet, flagged spans already asked about, spans asked. */
+    ...(curatedPlanner !== undefined ? { planner: curatedPlanner.status() } : {}),
     model: CLAUDE_BRAIN_MODEL,
     minIntervalMs: CLAUDE_BRAIN_INTERVAL_MS,
     /** Lifetime counters — refusals/truncated/discarded do not reset per scenario. */
@@ -478,12 +503,12 @@ if (BRAIN_MODE === "claude") {
       })),
   });
   console.log(
-    `[lighthouse] BRAIN_MODE=claude — ${CLAUDE_BRAIN_MODEL} running in shadow ` +
+    `[lighthouse] BRAIN_MODE=${BRAIN_MODE} — ${CLAUDE_BRAIN_MODEL} running in shadow ` +
       `beside RuleBrain, deliberating at most every ${CLAUDE_BRAIN_INTERVAL_MS}ms. ` +
       `Only RuleBrain's decisions are applied.`,
   );
 } else if (BRAIN_MODE !== "rule") {
-  throw new Error(`BRAIN_MODE must be "rule" or "claude", got "${BRAIN_MODE}"`);
+  throw new Error(`BRAIN_MODE must be "rule", "claude" or "curated", got "${BRAIN_MODE}"`);
 }
 // A recorded or ingested stream has no per-agent mock ticks for an LLM Brain to read;
 // an LLM deliberating over empty snapshots would only spend.

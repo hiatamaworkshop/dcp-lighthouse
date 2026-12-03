@@ -7684,3 +7684,20 @@ C46 (Curated Brain) と C47 (F3) の共通の前提を、課金ゼロ・既定�
 **再生** (`replayBrainLog`): 記録済みの `rawAnswer` を `parseBrainAnswer` に別の `lensGate` / `replayScope` で通し直し、記録時と再パースの決定数・棄却数・型別・可逆性別を並べる。API は呼ばない。
 
 確認: 試験 843 → 856 件 (新規 13 件、スタブ `AskFn` のみ)。スタブの Messages API を `ANTHROPIC_BASE_URL` に置いて本番の配線を `BRAIN_MODE=claude` で走らせ、JSONL に審議が残ること・`/brain` の `tally.byReversibility` と `brainLog`・再起動での未完行の切り落とし (17 バイト) を確認した。その 7 審議を静的な関所 (`validateObserveParams`) だけで再生すると、本番の関所 (`refuseUnrunnableLens`、参照ゾーンを疎化しているので median を拒む) が落とした median のレンズ 7 件が戻る (棄却 7 → 0、`reversible` 7 → 14)。実の答えでの再生はまだ無い (実課金の走行をしていない)。
+
+## 2026-12-03 (3) — C46: Curated Brain を shadow で配線する (`BRAIN_MODE=curated`、スタブのみ)
+
+2026-08-18 の分業方針 (断定は較正済みの curator がゲート、LLM には観測チャネル = レンズ選択だけ) を、課金ゼロのスタブで動く shadow として入れた。実モデルでの測定は含めない (user 依頼の範囲)。
+
+**作り**: 2 つ目の Brain クラスは作らず、`ClaudeBrain` に継ぎ目 `planner` (`BrainPlanner.plan(history, snapshot) → DeliberationPlan | null`) を足した。支出ガード・in-flight の閂・reset の世代・C45 のログはそのまま共有で、`planner` が無ければ L3 のまま (毎回 `renderBrainPrompt`、全型)。`plan` は閂と間隔の検査を通った tick でだけ呼ばれ、null なら呼び出しも間隔の消費もしない。`DeliberationPlan` は prompt に加えて `allowedTypes` (外の型は拒否して `outOfChannel` に数える。`rejectedProposals` にも含む) と `span` (replay の span をコードが入れ、答えの fromTs/toTs は読まない) を持つ。どちらも `parseBrainAnswer` の第 4 引数 (`ParseReading`) で、C45 のトレースに記録し `replayBrainLog` が同じ読み方で再生する。
+
+**`CuratedPlanner`** (`curated-brain.ts`):
+- 発火は curator: `dashboard.livePackage(ts)` に baseline 以外のタイルか (盲目でない) 相対の同時多発があるとき (`curatorFlagged`)
+- プロンプト (`renderCuratedPrompt`) は、レンズ・実効窓幅・span・保持 (鮮度ゾーンと参照ゾーン)・`group_by` に使えるキー・MDE (`sensitivity` の 1 窓の最小検出の中央値を down / up で)・参照の健全性 (`referenceUsable`・`referenceCoverage`・`unscoredGroups`) だけ。タイル・z・σ・形の名前・大きさは渡さない。試験は、タイルの説明・gateZ・magnitude・stdDev の値と、tile / σ / z / dip / spike / baseline などの語が出ないことを固定した (§12 の転写の罠)
+- 許す型は `DECISION_REVERSIBILITY` が `assertive` と呼ばないもの (= `replayRequest`・`noAction`) を引く。応答スキーマ (`CURATED_ANSWER_SCHEMA`) も同じ列挙で、agentId・domain・fromTs/toTs の欄が無い
+
+**重複の抑え方を一度直した**。最初は「同じ span は 2 度訊かない」にしたが、live の span は格子 1 つごとに滑るので、スタブの実走で AR の 1 つの dip を 4 回訊いた。キーを「旗の立った領域の絶対時刻」(タイルの `regionStart`・同時多発の `windowStart`) に変え、span から外れた領域は忘れる。これは planner (コード) がタイルを読むだけで、プロンプトには出ない。
+
+**確認**: 試験 856 → 865 件。スタブの Messages API (`ANTHROPIC_BASE_URL`) で `BRAIN_MODE=curated` を走らせた: 静かな 34 tick で planner は `quiet` 34・呼び出し 0。AR を起こして 40 秒で 3 回 (`repeated` 15)、続けて RC で 4 回。スタブの答えの `rerouteSchema` は全部 `outOfChannel`、median のレンズは本番の関所が拒否し、残った replayRequest の span は curator の span だった。AR は続く回帰なので新しい窓ごとに旗が立ち、窓 1 つにつき最大 1 回訊く (既定の間隔 15 秒がさらに上限をかける)。
+
+**未確認**: 実モデルがこの文脈でどのレンズを選ぶか、静穏時の呼び出しが本当に 0 に近いか (モックの静穏で curator の誤警報が出る率は設計値 4.55% で、そのぶん訊く)。準備済みの `curated_context` アームや shadow の実走は、予算を決めてから別の項目で起こす。

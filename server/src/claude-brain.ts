@@ -122,6 +122,30 @@ export interface ClaudeBrainOptions {
    * record is a reader of the Brain, not a part of its decision path.
    */
   onDeliberation?: (trace: DeliberationTrace) => void;
+  /**
+   * Decides WHETHER to deliberate on a tick and WHAT to ask (ROADMAP C46).
+   * Absent = the L3 behaviour: every eligible tick, `renderBrainPrompt` over
+   * the snapshot history, every decision type. The spend guard, the in-flight
+   * latch, reset() and the C45 trace stay this class's, whatever the planner.
+   */
+  planner?: BrainPlanner;
+}
+
+/** What one deliberation asks, and how its answer is read (ROADMAP C46). */
+export interface DeliberationPlan {
+  prompt: string;
+  /** Decision types the answer may carry; any other is refused and counted as `outOfChannel`. */
+  allowedTypes?: readonly BrainDecisionType[];
+  /** When set, every replayRequest covers exactly this span, whatever the answer says. */
+  span?: { fromTs: number; toTs: number };
+}
+
+export interface BrainPlanner {
+  /** Null = nothing to ask on this tick: no call is made and the interval floor is not consumed. */
+  plan(history: readonly STSnapshot[], snapshot: STSnapshot): DeliberationPlan | null;
+  /** Cleared with the Brain at a scenario boundary. */
+  reset?(): void;
+  describe(): string;
 }
 
 /**
@@ -141,10 +165,15 @@ export interface DeliberationTrace {
   /** As parsed at the time, noAction included. Empty when the call failed. */
   decisions: BrainDecision[];
   rejected: number;
+  /** Of `rejected`, those whose type the plan did not allow (C46). Absent on records written before it. */
+  outOfChannel?: number;
   unparseable: boolean;
   error?: string;
   /** True when a reset() superseded this deliberation before its answer arrived. */
   discarded: boolean;
+  /** The plan's reading of the answer (C46), kept so a replay reads it the same way. */
+  allowedTypes?: BrainDecisionType[];
+  span?: { fromTs: number; toTs: number };
 }
 
 /**
@@ -161,6 +190,12 @@ export interface ClaudeBrainStats {
   unparseable: number;
   /** Decisions dropped because their type or their proposed lens was invalid. */
   rejectedProposals: number;
+  /**
+   * Of `rejectedProposals`, decisions whose TYPE the plan did not allow (C46:
+   * the curated planner allows only reversible ones). A model that keeps
+   * asserting where it was asked only to choose a lens is a finding of its own.
+   */
+  outOfChannel: number;
   /**
    * rerouteSchema/quarantine decisions dropped because the curator found no
    * matching per-agent tile at the decision's snapshotTs — the model named
@@ -361,8 +396,16 @@ interface ParseOutcome {
   decisions: BrainDecision[];
   /** Entries dropped for an unknown type, a missing field, or an invalid lens. */
   rejected: number;
+  /** Of `rejected`, entries whose type `allowedTypes` refused. */
+  outOfChannel: number;
   /** True when no decision list could be extracted at all. */
   unparseable: boolean;
+}
+
+/** How a plan reads an answer (C46). Absent = every type, the answer's own span. */
+export interface ParseReading {
+  allowedTypes?: readonly BrainDecisionType[];
+  span?: { fromTs: number; toTs: number };
 }
 
 function asLens(raw: unknown): QObserveParams | null {
@@ -384,24 +427,26 @@ export function parseBrainAnswer(
   text: string,
   replayScope: string,
   lensGate: (lens: QObserveParams) => void = validateObserveParams,
+  reading: ParseReading = {},
 ): ParseOutcome {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) return { decisions: [], rejected: 0, unparseable: true };
+  if (start < 0 || end <= start) return { decisions: [], rejected: 0, outOfChannel: 0, unparseable: true };
 
   let obj: unknown;
   try {
     obj = JSON.parse(text.slice(start, end + 1));
   } catch {
-    return { decisions: [], rejected: 0, unparseable: true };
+    return { decisions: [], rejected: 0, outOfChannel: 0, unparseable: true };
   }
-  if (typeof obj !== "object" || obj === null) return { decisions: [], rejected: 0, unparseable: true };
+  if (typeof obj !== "object" || obj === null) return { decisions: [], rejected: 0, outOfChannel: 0, unparseable: true };
 
   const list = (obj as Record<string, unknown>).decisions;
-  if (!Array.isArray(list)) return { decisions: [], rejected: 0, unparseable: true };
+  if (!Array.isArray(list)) return { decisions: [], rejected: 0, outOfChannel: 0, unparseable: true };
 
   const decisions: BrainDecision[] = [];
   let rejected = 0;
+  let outOfChannel = 0;
 
   for (const entry of list) {
     if (typeof entry !== "object" || entry === null) { rejected++; continue; }
@@ -410,6 +455,11 @@ export function parseBrainAnswer(
     const type = rec.type;
     if (typeof type !== "string" || !DECISION_TYPES.includes(type as BrainDecisionType)) {
       rejected++;
+      continue;
+    }
+    if (reading.allowedTypes !== undefined && !reading.allowedTypes.includes(type as BrainDecisionType)) {
+      rejected++;
+      outOfChannel++;
       continue;
     }
     const reason = typeof rec.reason === "string" && rec.reason.trim() !== ""
@@ -442,8 +492,14 @@ export function parseBrainAnswer(
         continue;
       }
       const params: Record<string, unknown> = { ...lens };
-      if (typeof rec.fromTs === "number" && Number.isFinite(rec.fromTs)) params.fromTs = rec.fromTs;
-      if (typeof rec.toTs === "number" && Number.isFinite(rec.toTs)) params.toTs = rec.toTs;
+      if (reading.span !== undefined) {
+        // The span is the curator's call (when), not the model's (C46).
+        params.fromTs = reading.span.fromTs;
+        params.toTs = reading.span.toTs;
+      } else {
+        if (typeof rec.fromTs === "number" && Number.isFinite(rec.fromTs)) params.fromTs = rec.fromTs;
+        if (typeof rec.toTs === "number" && Number.isFinite(rec.toTs)) params.toTs = rec.toTs;
+      }
       decision.qProposal = { scope: replayScope, params };
       meta.lens = lens;
       if (params.fromTs !== undefined) meta.fromTs = params.fromTs;
@@ -454,7 +510,7 @@ export function parseBrainAnswer(
     decisions.push(decision);
   }
 
-  return { decisions, rejected, unparseable: false };
+  return { decisions, rejected, outOfChannel, unparseable: false };
 }
 
 // ── ClaudeBrain ─────────────────────────────────────────────────────────────
@@ -470,6 +526,7 @@ export class ClaudeBrain implements BrainAdapter {
   private readonly clockFn: () => number;
   private readonly onError?: (err: Error) => void;
   private readonly onDeliberation?: (trace: DeliberationTrace) => void;
+  private readonly planner?: BrainPlanner;
 
   private history: STSnapshot[] = [];
   /** Decisions that have arrived and not yet been drained by decide(). */
@@ -496,6 +553,7 @@ export class ClaudeBrain implements BrainAdapter {
     failures: 0,
     unparseable: 0,
     rejectedProposals: 0,
+    outOfChannel: 0,
     gateRejected: 0,
     refusals: 0,
     truncated: 0,
@@ -513,6 +571,7 @@ export class ClaudeBrain implements BrainAdapter {
     this.clockFn = opts.clockFn ?? Date.now;
     this.onError = opts.onError;
     this.onDeliberation = opts.onDeliberation;
+    this.planner = opts.planner;
   }
 
   observe(snapshot: STSnapshot): void {
@@ -523,8 +582,12 @@ export class ClaudeBrain implements BrainAdapter {
     const now = this.clockFn();
     if (this.inFlight) return;
     if (now - this.lastDeliberationAt < this.minIntervalMs) return;
+    const plan = this.planner !== undefined
+      ? this.planner.plan(this.history, snapshot)
+      : { prompt: renderBrainPrompt(this.history, this.observationTicks) };
+    if (plan === null) return;
     this.lastDeliberationAt = now;
-    void this.deliberate(snapshot);
+    void this.deliberate(snapshot, plan);
   }
 
   /**
@@ -539,7 +602,8 @@ export class ClaudeBrain implements BrainAdapter {
   }
 
   describe(): string {
-    return `ClaudeBrain (LLM, min interval ${this.minIntervalMs}ms, history ${this.historySize} ticks)`;
+    const planner = this.planner !== undefined ? `, ${this.planner.describe()}` : "";
+    return `ClaudeBrain (LLM, min interval ${this.minIntervalMs}ms, history ${this.historySize} ticks${planner})`;
   }
 
   /**
@@ -564,6 +628,7 @@ export class ClaudeBrain implements BrainAdapter {
     this.arrived = [];
     this.deliberations = [];
     this.lastDeliberationAt = Number.NEGATIVE_INFINITY;
+    this.planner?.reset?.();
   }
 
   getStats(): ClaudeBrainStats {
@@ -616,12 +681,21 @@ export class ClaudeBrain implements BrainAdapter {
     }
   }
 
-  private async deliberate(snapshot: STSnapshot): Promise<void> {
+  private async deliberate(snapshot: STSnapshot, plan: DeliberationPlan): Promise<void> {
     const generation = this.generation;
     this.inFlight = true;
     this.pendingMeta = undefined;
     const startedAt = this.clockFn();
-    const prompt = renderBrainPrompt(this.history, this.observationTicks);
+    const prompt = plan.prompt;
+    const reading: ParseReading = {
+      ...(plan.allowedTypes !== undefined ? { allowedTypes: plan.allowedTypes } : {}),
+      ...(plan.span !== undefined ? { span: plan.span } : {}),
+    };
+    // Carried on every trace so a replay of the log reads the answer as this deliberation did.
+    const traced = {
+      ...(plan.allowedTypes !== undefined ? { allowedTypes: [...plan.allowedTypes] } : {}),
+      ...(plan.span !== undefined ? { span: { ...plan.span } } : {}),
+    };
 
     try {
       const answer = await this.askFn(prompt);
@@ -635,18 +709,19 @@ export class ClaudeBrain implements BrainAdapter {
       // the model had nothing to say.
       if (generation !== this.generation) {
         this.stats.discarded++;
-        const parsed = parseBrainAnswer(answer, this.replayScope, this.lensGate);
+        const parsed = parseBrainAnswer(answer, this.replayScope, this.lensGate, reading);
         this.trace({
           snapshotTs: snapshot.ts, latencyMs: this.clockFn() - startedAt, replayScope: this.replayScope, prompt,
           rawAnswer: answer, ...(answerMeta !== undefined ? { answerMeta } : {}),
-          ...parsed, discarded: true,
+          ...parsed, discarded: true, ...traced,
         });
         return;
       }
-      const { decisions, rejected, unparseable } = parseBrainAnswer(answer, this.replayScope, this.lensGate);
+      const { decisions, rejected, outOfChannel, unparseable } = parseBrainAnswer(answer, this.replayScope, this.lensGate, reading);
 
       this.stats.deliberations++;
       this.stats.rejectedProposals += rejected;
+      this.stats.outOfChannel += outOfChannel;
       if (unparseable) this.stats.unparseable++;
 
       // noAction is the ABSENCE of an action, and decide() is the action
@@ -672,7 +747,7 @@ export class ClaudeBrain implements BrainAdapter {
       this.trace({
         snapshotTs: snapshot.ts, latencyMs, replayScope: this.replayScope, prompt,
         rawAnswer: answer, ...(answerMeta !== undefined ? { answerMeta } : {}),
-        decisions, rejected, unparseable, discarded: false,
+        decisions, rejected, outOfChannel, unparseable, discarded: false, ...traced,
       });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -685,7 +760,7 @@ export class ClaudeBrain implements BrainAdapter {
       const discarded = generation !== this.generation;
       this.trace({
         snapshotTs: snapshot.ts, latencyMs, replayScope: this.replayScope, prompt,
-        rawAnswer: "", decisions: [], rejected: 0, unparseable: false, error: error.message, discarded,
+        rawAnswer: "", decisions: [], rejected: 0, outOfChannel: 0, unparseable: false, error: error.message, discarded, ...traced,
       });
       if (discarded) {
         this.stats.discarded++;
