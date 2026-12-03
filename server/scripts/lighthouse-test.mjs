@@ -14,14 +14,19 @@
  * persistence detector reads "this test passed on this commit" as flakiness — two runs over different
  * uncommitted edits must not share a commit. Untracked files are not part of that hash.
  *
+ * On Windows, when sending, a PATH without `sh` gets Git's usr\bin put first, as Git Bash has it (ROADMAP
+ * C44): a test that starts `sh` passed from Git Bash and failed from PowerShell, and the lighthouse
+ * announced the shell as a regression. First, not last: a script run by that sh (nvm's `npm`) starts
+ * `bash`, and with Git's folder last it is WSL's System32\bash.exe. Not sending changes nothing.
+ *
  * No dependencies: it runs from another project's folder with --cwd as well.
  */
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SEND_TIMEOUT_MS = 5000;
@@ -71,9 +76,35 @@ function defaultJob(cwd) {
   return basename(top || cwd);
 }
 
-function run(cwd, args) {
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The environment to run the tests in (ROADMAP C44). On Windows with no sh.exe on PATH, puts Git's
+ * usr\bin (three levels up from `git --exec-path`) first when it holds sh.exe. `added` names the folder;
+ * `missing` says sh is still not there. Neither is set when nothing needed doing.
+ */
+export function withSh(env, platform, fileExists, gitExecPath) {
+  if (platform !== "win32") return { env };
+  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const dirs = (env[key] ?? "").split(";").filter((d) => d !== "");
+  if (dirs.some((d) => fileExists(win32.join(d, "sh.exe")))) return { env };
+  const execPath = gitExecPath();
+  if (execPath) {
+    const bin = win32.join(win32.resolve(execPath, "..", "..", ".."), "usr", "bin");
+    if (fileExists(win32.join(bin, "sh.exe"))) return { env: { ...env, [key]: [bin, ...dirs].join(";") }, added: bin };
+  }
+  return { env, missing: true };
+}
+
+function run(cwd, args, env = process.env) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, args, { cwd, stdio: "inherit" });
+    const child = spawn(process.execPath, args, { cwd, stdio: "inherit", env });
     // Ctrl+C reaches the child too; stay alive to forward its exit code, and remember
     // the interrupt (on Windows, Ctrl+C exits the child with 0xC000013A and signal=null).
     let interrupted = false;
@@ -141,8 +172,11 @@ async function main() {
   ];
   const job = parsed.job ?? defaultJob(cwd);
   const commit = commitUnderTest(cwd);
+  const sh = withSh(process.env, process.platform, isFile, () => git(cwd, ["--exec-path"])?.toString("utf-8").trim());
+  if (sh.added) warn(`sh was not on PATH: put ${sh.added} first for this run, as Git Bash has it`);
+  if (sh.missing) warn("sh is not on PATH and Git's was not found: tests that start sh will fail");
   const startedMs = Date.now();
-  const { code, signal } = await run(cwd, args);
+  const { code, signal } = await run(cwd, args, sh.env);
   const finishedMs = Date.now();
   try {
     if (signal !== null) {

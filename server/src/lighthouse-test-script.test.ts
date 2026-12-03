@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,8 +21,13 @@ function fixture(failing: boolean): { dir: string; cleanup: () => void } {
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-function runSender(dir: string, url: string | undefined, extraNodeArgs: string[] = []): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const env = { ...process.env };
+function runSender(
+  dir: string,
+  url: string | undefined,
+  extraNodeArgs: string[] = [],
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const env = { ...baseEnv };
   // This file runs under `node --test`, which marks its children; a nested runner that sees the mark reports to it.
   delete env.NODE_TEST_CONTEXT;
   delete env.LIGHTHOUSE_INGEST_URL;
@@ -131,6 +136,75 @@ describe("scripts/lighthouse-test.mjs (ROADMAP C37)", () => {
         assert.notEqual(r.code, 0);
         assert.equal(got.length, 0, "aborted run must not be posted to /ingest/build");
         assert.match(r.stderr, /not sent: test run terminated by SIGINT/);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+type WithSh = (
+  env: Record<string, string | undefined>,
+  platform: string,
+  fileExists: (path: string) => boolean,
+  gitExecPath: () => string | undefined,
+) => { env: Record<string, string | undefined>; added?: string; missing?: boolean };
+
+describe("scripts/lighthouse-test.mjs finds sh on Windows (ROADMAP C44)", () => {
+  const load = async () =>
+    ((await import(new URL("../scripts/lighthouse-test.mjs", import.meta.url).href)) as { withSh: WithSh }).withSh;
+  const GIT_EXEC = "C:\\Program Files\\Git\\ucrt64\\libexec\\git-core";
+  const GIT_USR_BIN = "C:\\Program Files\\Git\\usr\\bin";
+  const has = (...files: string[]) => (p: string) => files.includes(p);
+
+  it("puts Git's usr\\bin first on PATH (kept under its own key) when no sh.exe is on it, so its bash beats WSL's", async () => {
+    const withSh = await load();
+    const env = { Path: "C:\\Windows\\system32;C:\\Program Files\\Git\\cmd", OTHER: "x" };
+    const r = withSh(env, "win32", has(`${GIT_USR_BIN}\\sh.exe`), () => GIT_EXEC);
+    assert.equal(r.added, GIT_USR_BIN);
+    assert.equal(r.missing, undefined);
+    assert.equal(r.env.Path, `${GIT_USR_BIN};C:\\Windows\\system32;C:\\Program Files\\Git\\cmd`);
+    assert.equal(r.env.PATH, undefined, "no second PATH key");
+    assert.equal(r.env.OTHER, "x");
+    assert.equal(env.Path, "C:\\Windows\\system32;C:\\Program Files\\Git\\cmd", "the caller's env is not changed");
+  });
+
+  it("leaves PATH alone when sh.exe is already on it, and off Windows", async () => {
+    const withSh = await load();
+    const env = { PATH: "C:\\tools;C:\\Windows" };
+    let asked = 0;
+    const r = withSh(env, "win32", has("C:\\tools\\sh.exe", `${GIT_USR_BIN}\\sh.exe`), () => (asked++, GIT_EXEC));
+    assert.deepEqual(r, { env });
+    assert.equal(asked, 0, "git is not asked when PATH already has sh");
+    assert.deepEqual(withSh({ PATH: "/usr/local/bin" }, "linux", () => false, () => undefined), { env: { PATH: "/usr/local/bin" } });
+  });
+
+  it("names sh as missing when git is not found or Git has no usr\\bin\\sh.exe", async () => {
+    const withSh = await load();
+    const env = { PATH: "C:\\Windows" };
+    assert.deepEqual(withSh(env, "win32", () => false, () => undefined), { env, missing: true });
+    assert.deepEqual(withSh(env, "win32", () => false, () => GIT_EXEC), { env, missing: true });
+  });
+
+  it("on this machine: a test that starts sh passes when sent from a PATH without sh, and not sending stays a pass-through", { skip: process.platform !== "win32" }, async () => {
+    const key = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    const noSh = (process.env[key] ?? "").split(";").filter((d) => d !== "" && !existsSync(join(d, "sh.exe"))).join(";");
+    const env = { ...process.env, [key]: noSh };
+    const dir = mkdtempSync(join(tmpdir(), "lh-sender-sh-"));
+    writeFileSync(
+      join(dir, "x.test.mjs"),
+      `import { it } from "node:test";\nimport assert from "node:assert";\nimport { spawnSync } from "node:child_process";\n` +
+        `it("starts sh", () => { assert.equal(spawnSync("sh", ["-c", "exit 0"]).status, 0); });\n`,
+    );
+    try {
+      const plain = await runSender(dir, undefined, [], env);
+      assert.equal(plain.code, 1, "without LIGHTHOUSE_INGEST_URL the PATH is not touched, so sh is not found");
+      await withReceiver(200, async (url, got) => {
+        const r = await runSender(dir, url, [], env);
+        assert.equal(r.code, 0);
+        assert.match(r.stderr, /\[lighthouse\] sh was not on PATH: put .*usr\\bin first for this run/);
+        assert.equal(got.length, 1);
+        assert.doesNotMatch(got[0]!.body, /<failure/);
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
