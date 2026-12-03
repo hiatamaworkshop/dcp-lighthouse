@@ -329,6 +329,12 @@ export class DashboardServer {
   private relativeBlind = false;
   /** Only with `allPassNull` (ROADMAP C41): what the grouped replays' all-pass null has read, for GET /status. */
   private allPassLive: AllPassNullLive = { replays: 0, scoredGroups: 0, suppressedWindows: 0, last: null };
+  /**
+   * The last replay message, sent again to each decisions subscriber when it connects. Without it a
+   * page opened after the replay (the usual case on a sparse ingest stream) said "No replay yet."
+   * while one had been made — absence of delivery read as absence of a replay.
+   */
+  private lastReplayMessage: Record<string, unknown> | null = null;
 
   constructor(
     private readonly generator: MockStreamGenerator,
@@ -452,14 +458,12 @@ export class DashboardServer {
         },
       };
     }
-    if (this.decisionSubs.size === 0) return;
-    for (const res of this.decisionSubs) {
-      sseWrite(res, {
-        type: "replay_snapshot", ts: pkg.generatedAt, replayPackage: pkg,
-        // How to read the package's `allPassNull` (ROADMAP C41). Only on replays scored with it.
-        ...(ap !== undefined ? { allPassNull: this.allPassNull } : {}),
-      });
-    }
+    this.lastReplayMessage = {
+      type: "replay_snapshot", ts: pkg.generatedAt, replayPackage: pkg,
+      // How to read the package's `allPassNull` (ROADMAP C41). Only on replays scored with it.
+      ...(ap !== undefined ? { allPassNull: this.allPassNull } : {}),
+    };
+    for (const res of this.decisionSubs) sseWrite(res, this.lastReplayMessage);
   }
 
   /**
@@ -742,6 +746,7 @@ export class DashboardServer {
       sseHeaders(res);
       this.decisionSubs.add(res);
       req.on("close", () => this.decisionSubs.delete(res));
+      if (this.lastReplayMessage !== null) sseWrite(res, this.lastReplayMessage);
       return;
     }
 

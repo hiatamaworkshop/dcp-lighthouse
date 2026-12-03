@@ -720,3 +720,56 @@ test("/forecast serves the view's virtual `$F` rows from window summaries; /cont
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+// ── The last replay reaches a page opened after it (C48, 2026-12-03) ────────
+//
+// The resident ingest receiver made one #regroup replay on 11-28, and every page opened since said
+// "No replay yet." — the message went only to the subscribers of that moment. Now the last replay
+// is sent again on connect; before any replay, nothing is sent.
+
+/** The first SSE message on /events/decisions, or null if none arrives within `ms`. */
+async function firstDecisionMessage(base: string, ms = 200): Promise<Record<string, unknown> | null> {
+  const ac = new AbortController();
+  const res = await fetch(`${base}/events/decisions`, { signal: ac.signal });
+  const reader = res.body!.getReader();
+  const timeout = new Promise<null>((r) => setTimeout(() => r(null), ms));
+  const read = reader.read().then((c) => (c.value ? new TextDecoder().decode(c.value) : null));
+  const text = await Promise.race([read, timeout]);
+  ac.abort();
+  if (text === null) return null;
+  return JSON.parse(text.split("\n\n")[0]!.replace(/^data: /, "")) as Record<string, unknown>;
+}
+
+test("/events/decisions: a subscriber that connects after a replay gets the last one; before any, nothing", async () => {
+  const registry = new QRegistry();
+  const dashboard = new DashboardServer(
+    { getCurrentLoad: () => ({}) } as never,
+    null as never,
+    { reset: () => {} } as never,
+    registry,
+    new Comparator({ spikeZThreshold: 2.0, includeBaseline: true }),
+    new ObservationOverlay(registry),
+    new RetentionBuffer<{ ts: number; value: number }>((raw) => raw, { retentionWindowMs: 1_000 }),
+  );
+  const server = dashboard.start({ port: 0 });
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port : 0}`;
+  try {
+    assert.equal(await firstDecisionMessage(base), null, "no replay yet: nothing is sent on connect");
+
+    const first = { generatedAt: 1, tiles: [], spanMs: { start: 0, end: 10 } };
+    const second = { generatedAt: 2, tiles: [], spanMs: { start: 10, end: 20 } };
+    dashboard.broadcastReplay(first as never);
+    dashboard.broadcastReplay(second as never);
+
+    const msg = await firstDecisionMessage(base);
+    assert.ok(msg, "a late subscriber is told about the replay that was made");
+    assert.equal(msg.type, "replay_snapshot");
+    assert.equal(msg.ts, 2, "the last replay, not the first");
+    assert.deepEqual((msg.replayPackage as { spanMs: unknown }).spanMs, { start: 10, end: 20 });
+    assert.equal("allPassNull" in msg, false, "unset C41: the message is as before");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

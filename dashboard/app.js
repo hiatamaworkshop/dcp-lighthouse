@@ -4,21 +4,32 @@
  * Brain-facing snapshot tiles, decision log, $Q history.
  */
 
-const SSE_URL = "http://localhost:3001/events/snapshot";
-const DEC_URL = "http://localhost:3001/events/decisions";
-const API     = "http://localhost:3001";
+// The server that served this page, whatever its PORT: a fixed 3001 made a second server's page
+// (PORT=3002 beside the resident ingest receiver) show the resident's stream instead of its own.
+const API     = location.protocol === "file:" ? "http://localhost:3001" : location.origin;
+const SSE_URL = `${API}/events/snapshot`;
+const DEC_URL = `${API}/events/decisions`;
 
 // ── SSE setup ──────────────────────────────────────────────────────────────
 
 const badge = document.getElementById("status-badge");
 
+// One pair of streams at a time. An EventSource left open retries on its own and fires onerror on
+// every retry, so reconnecting without closing it doubled the streams every few seconds while the
+// server was down, until the browser ran out of memory (seen when a PORT=3002 server was stopped).
 function connect() {
   const es = new EventSource(SSE_URL);
+  const esD = new EventSource(DEC_URL);
+  let retrying = false;
   es.onopen = () => {
     badge.textContent = "live";
     badge.className = "running";
   };
   es.onerror = () => {
+    if (retrying) return;
+    retrying = true;
+    es.close();
+    esD.close();
     badge.textContent = "disconnected";
     badge.className = "";
     setTimeout(connect, 3000);
@@ -27,7 +38,6 @@ function connect() {
     try { renderSnapshot(JSON.parse(e.data)); } catch (_) {}
   };
 
-  const esD = new EventSource(DEC_URL);
   esD.onmessage = (e) => {
     try {
       const data = JSON.parse(e.data);

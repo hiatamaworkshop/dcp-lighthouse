@@ -7701,3 +7701,22 @@ C46 (Curated Brain) と C47 (F3) の共通の前提を、課金ゼロ・既定�
 **確認**: 試験 856 → 865 件。スタブの Messages API (`ANTHROPIC_BASE_URL`) で `BRAIN_MODE=curated` を走らせた: 静かな 34 tick で planner は `quiet` 34・呼び出し 0。AR を起こして 40 秒で 3 回 (`repeated` 15)、続けて RC で 4 回。スタブの答えの `rerouteSchema` は全部 `outOfChannel`、median のレンズは本番の関所が拒否し、残った replayRequest の span は curator の span だった。AR は続く回帰なので新しい窓ごとに旗が立ち、窓 1 つにつき最大 1 回訊く (既定の間隔 15 秒がさらに上限をかける)。
 
 **未確認**: 実モデルがこの文脈でどのレンズを選ぶか、静穏時の呼び出しが本当に 0 に近いか (モックの静穏で curator の誤警報が出る率は設計値 4.55% で、そのぶん訊く)。準備済みの `curated_context` アームや shadow の実走は、予算を決めてから別の項目で起こす。
+
+## 2026-12-03 (4) — C48 案 3: C36・C39・C41 のブラウザ目視確認と、dashboard の配信の不具合 3 つ
+
+user 依頼で C48 の案 3 (実ブラウザでの描画確認) を行った。常駐の受け手 (3001、ingest 12 ビルド) は 3 つとも「まだ出ていない」状態 (C36 は `short · 0 of 0`、C39 は盲目 0/8、C41 は replay 1 回・採点 0) なので、出ている状態は記録済み Prow を別ポートで本番の配線に流して見た (3 つの opt-in を全部有効、`test-stream` + `prow`)。
+
+| | 出ていない状態 | 出ている状態 |
+|---|---|---|
+| C36 flaky の札 | 3001: `short · failed in 0 of the last 0` | 11-02〜11-04: e2e の KubeProxy CLOSE_WAIT に `flaky · failed in 2 of the last 10` (11-04 14:14Z) |
+| C39 相対の同時多発 | 3001: `relative channel BLIND (0 of 8)`。11-02〜04: `relative: 0 above 3.4 (reference mean 0.37 over 27 windows)` | 09-05 だけを 300 倍で: 赤い破線のタイル `9 failed — above this stream's usual (3.2)`、09-05 20:00 の窓、8.8 scales |
+| C41 全 pass の帰無 | 11-02〜04: replay の到達範囲の行に `all-pass null: no group needed it` | 08-30〜09-09 の replay 12 回すべてに説明が載り、`integration-master`・`unit` を採点 (抑止 0)。ただし SSE での確認で、採点されたグループ名が並ぶ注記を画面では見ていない |
+
+08-30〜09-09 では相対の同時多発 10 窓のうち 8 窓が固定 10 件と重なり、重なる窓は設計どおり実線 1 枚で描かれる。破線になるのは固定 10 件未満の 2 窓 (09-05 20:00・09-06 11:00、どちらも 9 件) だけだった。
+
+**直した不具合 (dashboard の配信)**:
+1. `app.js` の接続先が `http://localhost:3001` に固定されていた。skill の §6 のとおり常駐の横に `PORT=3002` で立てると、そのページは常駐の流れを映していた。ページを配信したサーバ (`location.origin`) につなぐ
+2. SSE のエラーのたびに `connect()` が `EventSource` を 2 本作り直し、古い組を閉じていなかった。閉じない `EventSource` は自分で再接続してエラーを出し続けるので、サーバが落ちている間は接続が数秒ごとに倍になり、Chrome が約 7 GB に膨れて落ちた (検証用のサーバを止めたとき)。常駐の再起動でも、開いていたタブで起き得た。エラーでは両方を閉じて 1 回だけつなぎ直す
+3. `replay_snapshot` はその時点の購読者にしか送られず、後から開いたページは「No replay yet.」と表示していた (常駐では 11-28 に `#regroup` の replay が 1 回出ていた)。届いていないことを「まだ無い」と表示していたことになる。サーバが直近の replay のメッセージを 1 件持ち、`/events/decisions` に接続した直後に送る。replay 前は何も送らない (試験 1 件、866 件)
+
+**残した見た目の課題**: C39 の注記に C34 の basis の全文が埋め込まれていて、狭い粗窓の欄で 10 行以上を占める。ingest・prow でも Scenario AR/CG/RC のボタンが出ていて (押すと 409)、FINE 欄の見出しが「LAST RC REPLAY」のまま。常駐は再起動するまで 3 の修正が効かない (`app.js` はリクエストごとに読むので 1・2 はすぐ効く)。
