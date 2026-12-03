@@ -723,7 +723,7 @@ test("/forecast serves the view's virtual `$F` rows from window summaries; /cont
 
 // ── The last replay reaches a page opened after it (C48, 2026-12-03) ────────
 //
-// The resident ingest receiver made one #regroup replay on 11-28, and every page opened since said
+// The resident ingest receiver made a #regroup replay of the 12-03 11:00 window, and a page opened after it said
 // "No replay yet." — the message went only to the subscribers of that moment. Now the last replay
 // is sent again on connect; before any replay, nothing is sent.
 
