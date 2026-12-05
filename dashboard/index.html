@@ -24,6 +24,8 @@
     #status-badge { font-size: 11px; padding: 2px 8px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
     #status-badge.running { border-color: var(--pass); color: var(--pass); }
     .scenario-btns { margin-left: auto; display: flex; gap: 8px; }
+    #generator-btns { margin-left: 0; }
+    #generator-btns[hidden] { display: none; }
     button { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-family: inherit; }
     button:hover { border-color: var(--accent); color: var(--accent); }
     button.active { border-color: var(--flaky); color: var(--flaky); background: rgba(210, 153, 34, 0.15); box-shadow: 0 0 0 1px var(--flaky); }
@@ -71,6 +73,9 @@
     .tile.failures { border-left: 3px double var(--fail); }
     .tile.failures.relative { border-left: 3px dashed var(--fail); }
     .failures-note { font-size: 10px; color: var(--muted); margin: 6px 0 4px; overflow-wrap: anywhere; }
+    .failures-note details, .reach details { display: inline; }
+    .failures-note summary, .reach summary { display: inline; cursor: pointer; text-decoration: underline dotted; }
+    details[open] > .basis-full { display: block; margin-top: 2px; }
     .volume-note { font-size: 10px; color: var(--muted); margin: 6px 0 4px; overflow-wrap: anywhere; }
     .tile-label { font-size: 11px; font-weight: bold; color: var(--text); }
     .tile-desc { font-size: 11px; color: var(--muted); margin-top: 3px; }
@@ -131,10 +136,13 @@
                style="width:56px;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:2px 4px;border-radius:4px;font-family:inherit;font-size:11px;">
         <button onclick="setBaselineDelta()">Set $Q[schema]</button>
       </label>
-      <button data-scenario="AR" onclick="runScenario('AR')">Scenario AR</button>
-      <button data-scenario="CG" onclick="runScenario('CG')">Scenario CG</button>
-      <button data-scenario="RC" onclick="runScenario('RC')">Scenario RC</button>
-      <button id="stop-btn" onclick="stopGen()" style="color:var(--fail)">Stop</button>
+      <!-- Mock generator controls: hidden when a recorded stream or ingest is the source (C51). -->
+      <span id="generator-btns" class="scenario-btns">
+        <button data-scenario="AR" onclick="runScenario('AR')">Scenario AR</button>
+        <button data-scenario="CG" onclick="runScenario('CG')">Scenario CG</button>
+        <button data-scenario="RC" onclick="runScenario('RC')">Scenario RC</button>
+        <button id="stop-btn" onclick="stopGen()" style="color:var(--fail)">Stop</button>
+      </span>
     </div>
   </header>
   <div id="stop-reminder" class="reminder-bar" hidden>
@@ -163,7 +171,7 @@
           <div class="tile-grid" id="tiles-failures"></div>
         </div>
         <div class="snapshot-col">
-          <div class="col-label">fine (last RC replay)</div>
+          <div class="col-label">fine (last replay)</div>
           <div class="reach" id="replay-reach"></div>
           <div class="tile-grid" id="replay-tiles">
             <span style="color:var(--muted);font-size:11px">No replay yet.</span>

@@ -7762,3 +7762,15 @@ user 依頼 (チームを使わずこのセッションで)。案 A の実装を
   - その直前に、この shell の中だけで変数を与えた実行でも 14 → 15 件 (同じく job `agent-hub`、930 件・失敗 0)
   - 組み直した PATH には Git の `sh` が無く、送り手は C44 のとおり Git の `usr\bin` を先頭に足すと名乗った。送り手を通らない `test:coverage` では agent-hub の C126 の hook の試験 5 件が `sh` を起こせず落ちた (終了コード 1)。PowerShell から走らせたときの既知の現象で、C199 の変更によるものではない。送らないので偽の名乗りにはならない
 - これで agent-hub の流れの量はチームのセッションの実行回数に比例する。C50 の「各ジョブ 10 ビルド以上」と、C39 の参照 (直前 30 窓のうち判定できる 8 窓) が埋まるかは、この後の蓄積で見る
+
+## 2026-12-05 (4) — C51: dashboard の見た目の残りと C41 の注記の目視
+
+user 依頼。12-03 (4) で残した見た目の課題 2 つを dashboard だけで直した (サーバは `replay` / `ingest` の有無ですでにソースを名乗っている)。確認は記録済み Prow を `PORT=3002` で (C36・C39・C41 を全部有効、`test-stream` + `prow`)、常駐 (3001、ingest) はそのまま新しい `app.js` を配信させて、user が画面を見た。
+
+- **C39 の注記**: basis の全文をやめ、`line fixed by C34` の一句と `(basis)` (`<details>`、開いたときだけ全文) にした。粗窓の欄で 10 行以上 → 4〜5 行
+  - 最初の一句「line fixed on other streams, not measured on this one」は Prow の 08-19〜11-15 では誤り (C34 が線を決めた探索データそのもの)。どの流れでも正しい形にした。C41 の「line fixed on Prow, not measured on this stream」も同じ理由で `line fixed by C18` + `(basis)` (replay のメッセージの `allPassNull.basis`) に揃えた
+  - 注記は SSE のたびに作り直すので、開いたかを要素の id ごとに持つ
+- **mock 以外のソース**: Scenario AR/CG/RC と Stop (どれも mock の生成器を動かす) を隠す。FINE 欄の見出しは常に「fine (last replay)」。prow の再生が流れ切ったときの帯は「Starting a scenario resumes it」ではなく「Recorded stream finished — no more events will arrive.」
+- **見つけて直した順番の不具合**: サーバは接続直後に直近の replay を送る (12-03 (4) の修正 3) ので、basis を運ぶ最初の snapshot より先に replay 欄が描かれ、replay 欄の failures の注記にだけ C34 の一句が付かなかった。basis が変わったら直近の replay を描き直す
+- **C41 の注記を画面で見た**: 08-30〜08-31 だけを流して 08-30 20:00 の `#regroup` replay を最後に残し、`all-pass null scored ci-kubernetes-integration-master, ci-kubernetes-unit — line fixed by C18 (basis)` を確認。08-30〜09-09 では 3 回のうちグループ名が出たのはこの 1 回目だけで、後の 2 回は `no group needed it`
+- 画面で見ていないもの: 順番の修正後の replay 欄の failures の注記 (欄の下にはみ出していた)、`(basis)` を開いたまま更新をまたいで保つこと。dashboard に試験は無い (866 件は不変)

@@ -63,11 +63,23 @@ function renderSnapshot(data) {
       : "";
   renderAgents(data.agents ?? []);
   renderDomains(data.domains ?? []);
-  relativeBasis = data.relativeBurst ? data.relativeBurst.basis : "";
+  const basis = data.relativeBurst ? data.relativeBurst.basis : "";
+  if (basis !== relativeBasis) {
+    relativeBasis = basis;
+    // The last replay is sent on connect, before the first snapshot brings the basis: draw it again (C51).
+    if (lastReplay) renderReplayTiles(lastReplay.pkg, lastReplay.allPassDesc);
+  }
   renderTiles(data.snapshot);
   renderPersistence(data.persistence, data.persistenceHistory);
   renderQHistory(data.qHistory ?? []);
   renderActiveScenario(data.activeScenario ?? null);
+  // The scenario and Stop buttons drive the mock generator. With a recorded stream or ingest as the
+  // source the server refuses them (409) or they touch nothing, so they are not offered (C51).
+  const generatorSource = data.replay === undefined && data.ingest === undefined;
+  generatorBtns.hidden = !generatorSource;
+  stopReminder.textContent = generatorSource
+    ? "Stream stopped — no events are flowing (baseline included). Starting a scenario resumes it."
+    : "Recorded stream finished — no more events will arrive.";
   // `=== false`, not falsy: a server that predates the field sends nothing,
   // and that must not read as "stopped".
   stopReminder.hidden = data.streamRunning !== false;
@@ -221,6 +233,7 @@ function renderFailures(noteId, gridId, pkg) {
   const recent = f.windows.slice(-6).map((w) => `${utcClock(w.windowStart)} ×${w.failed}`).join(" · ");
   const unjudged = f.unjudgedWindows > 0 ? ` · ${f.unjudgedWindows} window(s) cannot be counted (weighted), not read as quiet` : "";
   note.textContent = `failures (tests failed per window; the cause is not named): ${f.windows.length} window(s) with a failure, ${f.bursts.length} with ${f.burstAt} or more${recent ? ` — ${recent}` : ""}${unjudged}${relativeNote(pkg.relativeFailures)}`;
+  if (pkg.relativeFailures && !pkg.relativeFailures.blind) appendBasis(note, relativeBasis);
   // Relative bursts (C39) get their own dashed tiles; a window both channels name is drawn once, as fixed.
   const fixedStarts = new Set(f.bursts.map((b) => b.windowStart));
   const rel = pkg.relativeFailures && !pkg.relativeFailures.blind
@@ -234,14 +247,36 @@ function renderFailures(noteId, gridId, pkg) {
 // Only with LIGHTHOUSE_RELATIVE_BURST=1: a window whose failures exceed what the 30 reference windows
 // usually held (trimmed mean + 3 × scale, at least 3). Dashed, so it is never read as the fixed 10's
 // tile. A blind channel (too few reference windows) names no burst and says so — not quiet.
-// `relativeBasis` is the payload's `relativeBurst.basis`: values fixed on Treeherder and Prow.
+// `relativeBasis` is the payload's `relativeBurst.basis`: values fixed on Treeherder and Prow. The note
+// carries one short clause; the full basis opens on a click, so the narrow column is not 10 lines of it (C51).
 
 let relativeBasis = "";
 
 function relativeNote(r) {
   if (!r) return "";
   if (r.blind) return ` · relative channel BLIND (${r.refWindows} of ${r.minRefWindows} reference windows) — not quiet`;
-  return ` · relative: ${r.bursts.length} above ${r.threshold.toFixed(1)} (reference mean ${r.refMean.toFixed(2)} over ${r.refTrimmedWindows} windows)${relativeBasis ? ` · ${relativeBasis}` : ""}`;
+  return ` · relative: ${r.bursts.length} above ${r.threshold.toFixed(1)} (reference mean ${r.refMean.toFixed(2)} over ${r.refTrimmedWindows} windows)` +
+    (relativeBasis ? " · line fixed by C34 " : "");
+}
+
+// A line's full basis (where it was fixed and confirmed, what it costs) opens on a click after the short
+// clause. Notes are rebuilt on every message, so whether each one was opened is kept by element id.
+const basisOpen = new Set();
+
+function appendBasis(el, basis) {
+  if (!basis) return;
+  const details = document.createElement("details");
+  details.open = basisOpen.has(el.id);
+  details.addEventListener("toggle", () => {
+    if (details.open) basisOpen.add(el.id); else basisOpen.delete(el.id);
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = "(basis)";
+  const full = document.createElement("span");
+  full.className = "basis-full";
+  full.textContent = basis;
+  details.append(summary, full);
+  el.append(details);
 }
 
 function relativeTileHtml(w, r) {
@@ -316,18 +351,23 @@ function renderTiles(pkg) {
 function allPassText(pkg, desc) {
   const ap = pkg && pkg.allPassNull;
   if (!desc || !ap) return "";
-  if (ap.units.length === 0) return " · all-pass null: no group needed it";
+  if (ap.units.length === 0) return " · all-pass null: no group needed it ";
   const groups = ap.units.map((u) => u.group ?? "(all)").join(", ");
   const held = ap.units.reduce((s, u) => s + u.suppressed.length, 0);
   return ` · all-pass null scored ${groups}` +
     (held > 0 ? ` (${held} window(s) under ${ap.minFailures} failures held back)` : "") +
-    " — line fixed on Prow, not measured on this stream";
+    " — line fixed by C18 ";
 }
 
+let lastReplay;
+
 function renderReplayTiles(pkg, allPassDesc) {
+  lastReplay = { pkg, allPassDesc };
   renderVolume("replay-volume-note", "replay-volume", pkg);
   renderFailures("replay-failures-note", "replay-failures", pkg);
-  document.getElementById("replay-reach").textContent = reachText(pkg) + allPassText(pkg, allPassDesc);
+  const reach = document.getElementById("replay-reach");
+  reach.textContent = reachText(pkg) + allPassText(pkg, allPassDesc);
+  if (allPassDesc && pkg && pkg.allPassNull) appendBasis(reach, allPassDesc.basis);
   const el = document.getElementById("replay-tiles");
   if (!pkg || !pkg.tiles || pkg.tiles.length === 0) {
     el.innerHTML = '<span style="color:var(--muted);font-size:11px">Replay produced no tiles.</span>';
@@ -528,6 +568,7 @@ function showNotice(text) {
 
 const stopBtn = document.getElementById("stop-btn");
 const stopReminder = document.getElementById("stop-reminder");
+const generatorBtns = document.getElementById("generator-btns");
 
 function stopGen() {
   // /demo/stop halts the whole stream (baseline included) and cancels any
