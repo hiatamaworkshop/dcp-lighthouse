@@ -9,7 +9,7 @@
 
 - [x] C51 dashboard の見た目の残り (C39 の注記の長さ・ingest でのシナリオの欄) と C41 の注記の目視 (2026-12-05、user の言葉で閉じた。commit 9522975、user が画面で確認。記録は ROADMAP_BRIEF の 2026-12-05（4）の節)
   - C39・C41 の注記は「line fixed by C34 / C18」の一句と `(basis)` (開いたときだけ全文)。mock 以外のソースではシナリオと Stop のボタンを隠し、見出しは「fine (last replay)」、prow の流れ切りの帯も直した
-  - 接続直後の replay が basis より先に描かれ C34 の一句が欠ける順番の不具合を直した。修正後のその注記と、`(basis)` を開いたまま保つことは画面では未確認
+  - 接続直後の replay が basis より先に描かれ C34 の一句が欠ける順番の不具合を直し、修正後の注記を画面で確認した。`(basis)` を開いたまま更新をまたいで保つことは画面では未確認
   - C41 の採点グループ名の注記を画面で確認 (Prow 08-30 20:00 の replay、`ci-kubernetes-integration-master`・`ci-kubernetes-unit`)
 - [x] C49 他プロジェクトの試験を常駐の受け手へ送る形を決めて常設する (2026-12-05、user の言葉で閉じた。案 A・送るのは agent-hub。実装は agent-hub の C199（commit e808a71、レビューなし）。記録は ROADMAP_BRIEF の 2026-12-05（3）の節)
   - agent-hub の `npm test` は `LIGHTHOUSE_TEST_SENDER` があるときだけ送り手を `--job agent-hub` で通す。無い・空・指すファイルが無いときは従来どおり。`test:coverage` と CI は通らない

@@ -7773,4 +7773,4 @@ user 依頼。12-03 (4) で残した見た目の課題 2 つを dashboard だけ
 - **mock 以外のソース**: Scenario AR/CG/RC と Stop (どれも mock の生成器を動かす) を隠す。FINE 欄の見出しは常に「fine (last replay)」。prow の再生が流れ切ったときの帯は「Starting a scenario resumes it」ではなく「Recorded stream finished — no more events will arrive.」
 - **見つけて直した順番の不具合**: サーバは接続直後に直近の replay を送る (12-03 (4) の修正 3) ので、basis を運ぶ最初の snapshot より先に replay 欄が描かれ、replay 欄の failures の注記にだけ C34 の一句が付かなかった。basis が変わったら直近の replay を描き直す
 - **C41 の注記を画面で見た**: 08-30〜08-31 だけを流して 08-30 20:00 の `#regroup` replay を最後に残し、`all-pass null scored ci-kubernetes-integration-master, ci-kubernetes-unit — line fixed by C18 (basis)` を確認。08-30〜09-09 では 3 回のうちグループ名が出たのはこの 1 回目だけで、後の 2 回は `no group needed it`
-- 画面で見ていないもの: 順番の修正後の replay 欄の failures の注記 (欄の下にはみ出していた)、`(basis)` を開いたまま更新をまたいで保つこと。dashboard に試験は無い (866 件は不変)
+- 順番の修正後の replay 欄の failures の注記は、閉じた後に user が画面で確認した (`relative: 0 above 3.0 (reference mean 0.00 over 18 windows) · line fixed by C34 (basis)`)。画面で見ていないのは `(basis)` を開いたまま更新をまたいで保つことだけ。dashboard に試験は無い (866 件は不変)
