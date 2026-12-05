@@ -54,7 +54,9 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
   `LIGHTHOUSE_BRAIN_LOG=<path>` (opt-in、`BRAIN_MODE=claude` のみ) で `ClaudeBrain` の審議の生出力を JSONL に残し、`replayBrainLog` で API 呼び出しゼロのまま別の関所に通し直せる。C46・C47 の前提
 - **C46 (2026-12-03)**: `BRAIN_MODE=curated` (shadow のみ・`mock` のみ) — `ClaudeBrain` の継ぎ目 `planner` に `CuratedPlanner` を差し、curator の live package の旗 (baseline 以外のタイル・相対の同時多発、同じ領域は 1 回) でだけ訊く。
   プロンプトはレンズ・span・保持・軸・MDE・参照の健全性だけで、答えは `reversible` と `noAction` に限る (断定型は `outOfChannel`)。replay の span はコードが入れる。スタブでの配線確認まで、実モデルの測定は未実施
-- **次**: 台帳 `## 予定` は空。提案は C11・C47 (F3 の仮想ストリーム)・C48 (自前 `ingest` の実地化)。詳細は `docs/roadmap.md`
+- **C48 (2026-12-05)**: 案 2 (C38 の畳み込みの実走)・案 3 (C36・C39・C41 のブラウザ目視と配信の不具合 3 つ) で閉じ、残りを C49〜C51 に分けた
+- **次**: 台帳 `## 予定` は C49 (agent-hub の `npm test` を `LIGHTHOUSE_TEST_SENDER` があるときだけ送り手に通す。実装は agent-hub の C199)。
+  提案は C11・C47 (F3 の仮想ストリーム)・C51 (dashboard の見た目)、保留は C50 (自前の蓄積の初読み、C49 の後)。詳細は `docs/roadmap.md`
 - 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |
