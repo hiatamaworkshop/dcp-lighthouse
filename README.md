@@ -363,6 +363,7 @@ node dist/run-h3-report.js --from 2026-10-07 --to 2026-10-10          # H3 (日�
 node dist/run-variogram-report.js --from 2026-10-06 --to 2026-10-10   # 3 つの帰無を同じ窓で比較 (位置別の警報率)
 node dist/run-volume-report.js --from 2026-10-01 --to 2026-10-21      # 平常の量での較正・構成の変化・量を変えない変化の検出 (全履歴)
 node dist/run-forecast-report.js --from 2026-10-01 --to 2026-10-21    # F2: kriging と持続の予見の較正・区間の幅・誤差 (horizon 別)
+node --max-old-space-size=8192 dist/run-f3-report.js --from 2026-10-22 --to 2026-11-16  # C47 (F3): 悲観のシナリオが L を割る名乗りを、植え込みの下り坂と curator (V-a) で比べる (K1〜K3、約 20 分)
 node dist/run-f1-report.js --from 2026-10-06 --to 2026-10-10          # F1: 直前区間 / 前日の同時刻 / 差の差
 node dist/run-sensitivity-report.js --from 2026-10-26 --to 2026-11-01 # 1a: 名乗る MDE を埋め込みで検算 (腕ごと)
 node dist/run-history-mix-report.js --from 2026-10-26 --to 2026-11-01 # 1b: H-mix (履歴の構成の変化と平常の量の保守性) の診断。--history-total-ms で本番の履歴の長さを測る
