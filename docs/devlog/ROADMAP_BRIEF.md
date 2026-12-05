@@ -7751,3 +7751,14 @@ A でも B でも守ること: `test:coverage` など同じ試験の 2 回目の
 **見た目の残り (C51)**: 12-03 (4) で残した 2 つ (C39 の注記に basis の全文、ingest・prow でシナリオのボタンと「LAST RC REPLAY」) と、C41 の採点グループ名の注記を画面で見ていないことを 1 項目にした。
 
 **user 決定 (同日)**: C48 は案 2・3 の記録で閉じた。C49 は案 A で、送るのはまず agent-hub。実装の項目は agent-hub の台帳に C199 として起票した (`npm test` が `LIGHTHOUSE_TEST_SENDER` のあるときだけ送り手を通る・無い・空・指すファイルが無いの 3 通りを試験・`test:coverage` と CI は通らない)。
+
+## 2026-12-05 (3) — C49: agent-hub の `npm test` を常駐の受け手へ送る形を常設した
+
+user 依頼 (チームを使わずこのセッションで)。案 A の実装を agent-hub の C199 として先に済ませ、受け手側の確認をここで行った。
+
+- **agent-hub の C199** (agent-hub の commit `e808a71`、レビューなしで user の言葉で閉じた): `npm test` の入口を `tools/dev/test.mjs` にした。`LIGHTHOUSE_TEST_SENDER` がファイルを指していれば `node <送り手> --job agent-hub -- --import tsx --test "src/**/*.test.ts"`、無い・空なら従来どおり node を直に起こす、指すファイルが無ければ警告 1 行で従来どおり。終了コードは試験のもの。`test:coverage` は自前の `coverage.mjs` を起こすので送り手を通らず、CI は変数を持たない
+- **ユーザ環境変数** `LIGHTHOUSE_TEST_SENDER` = 送り手 `server/scripts/lighthouse-test.mjs` の絶対パスを常設した (user 決定)。`LIGHTHOUSE_INGEST_URL` は 11-28 から常設済みなので、新しい shell の agent-hub の `npm test` (チームのセッションを含む) は常駐へ送る
+- **到着の確認**: VS Code から起こした shell は新しい値を持たないので、レジストリのユーザ・システムの環境変数で環境を組み直して走らせた。`npm test` は 930 件・失敗 0 で `sent agent-hub build …` を出し、常駐の `/status` の `ingest` は 15 → 16 ビルド (最新は job `agent-hub`)。続く `npm run test:coverage` では `[lighthouse]` の行が出ず、ビルド数は 16 のまま
+  - その直前に、この shell の中だけで変数を与えた実行でも 14 → 15 件 (同じく job `agent-hub`、930 件・失敗 0)
+  - 組み直した PATH には Git の `sh` が無く、送り手は C44 のとおり Git の `usr\bin` を先頭に足すと名乗った。送り手を通らない `test:coverage` では agent-hub の C126 の hook の試験 5 件が `sh` を起こせず落ちた (終了コード 1)。PowerShell から走らせたときの既知の現象で、C199 の変更によるものではない。送らないので偽の名乗りにはならない
+- これで agent-hub の流れの量はチームのセッションの実行回数に比例する。C50 の「各ジョブ 10 ビルド以上」と、C39 の参照 (直前 30 窓のうち判定できる 8 窓) が埋まるかは、この後の蓄積で見る

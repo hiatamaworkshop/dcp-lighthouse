@@ -19,7 +19,7 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-12-03、C46 まで)
+## 現在地 (2026-12-05、C49 まで)
 
 - **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 866 件
 - **実データ較正期間 (Wikimedia / OTel、第 1〜5 段階) は完了**。収集は 2026-11-17 に停止 (タスク無効化・データ保持)。未使用の保留期間は無い
@@ -55,8 +55,10 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 - **C46 (2026-12-03)**: `BRAIN_MODE=curated` (shadow のみ・`mock` のみ) — `ClaudeBrain` の継ぎ目 `planner` に `CuratedPlanner` を差し、curator の live package の旗 (baseline 以外のタイル・相対の同時多発、同じ領域は 1 回) でだけ訊く。
   プロンプトはレンズ・span・保持・軸・MDE・参照の健全性だけで、答えは `reversible` と `noAction` に限る (断定型は `outOfChannel`)。replay の span はコードが入れる。スタブでの配線確認まで、実モデルの測定は未実施
 - **C48 (2026-12-05)**: 案 2 (C38 の畳み込みの実走)・案 3 (C36・C39・C41 のブラウザ目視と配信の不具合 3 つ) で閉じ、残りを C49〜C51 に分けた
-- **次**: 台帳 `## 予定` は C49 (agent-hub の `npm test` を `LIGHTHOUSE_TEST_SENDER` があるときだけ送り手に通す。実装は agent-hub の C199)。
-  提案は C11・C47 (F3 の仮想ストリーム)・C51 (dashboard の見た目)、保留は C50 (自前の蓄積の初読み、C49 の後)。詳細は `docs/roadmap.md`
+- **C49 (2026-12-05)**: agent-hub の `npm test` は `LIGHTHOUSE_TEST_SENDER` (送り手の絶対パス、ユーザ環境変数) があるときだけ送り手を `--job agent-hub` で通す (実装は agent-hub の C199)。
+  チームのセッションの試験も常駐へ届く。`test:coverage` と CI は通らない
+- **次**: 台帳 `## 予定` は空。提案は C11・C47 (F3 の仮想ストリーム)・C51 (dashboard の見た目)、
+  保留は C50 (自前の蓄積の初読み、各ジョブ 10 ビルド以上になってから)。詳細は `docs/roadmap.md`
 - 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |
