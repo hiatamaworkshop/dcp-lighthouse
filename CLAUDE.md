@@ -19,7 +19,7 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-12-05、C51 まで)
+## 現在地 (2026-12-06、C47 まで)
 
 - **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 866 件
 - **実データ較正期間 (Wikimedia / OTel、第 1〜5 段階) は完了**。収集は 2026-11-17 に停止 (タスク無効化・データ保持)。未使用の保留期間は無い
@@ -58,7 +58,9 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 - **C49 (2026-12-05)**: agent-hub の `npm test` は `LIGHTHOUSE_TEST_SENDER` (送り手の絶対パス、ユーザ環境変数) があるときだけ送り手を `--job agent-hub` で通す (実装は agent-hub の C199)。
   チームのセッションの試験も常駐へ届く。`test:coverage` と CI は通らない
 - **C51 (2026-12-05)**: dashboard の C39・C41 の注記を一句 + `(basis)` に短くし、mock 以外のソースではシナリオ・Stop のボタンを隠した。C41 の採点グループ名の注記を画面で確認
-- **次**: 台帳 `## 予定` は空。提案は C11・C47 (F3 の仮想ストリーム)、
+- **C47 (2026-12-06)**: F3 (`$F` の区間から悲観のシナリオが L = 24 時間の中央値 − 0.10 を割る名乗り) を記録済み Wikimedia の植え込みで測った。K2 (curator の dip より中央値 11 窓先) は成立、
+  K1 (39%)・K3 (誤名乗り 22%) は不成立で本番には載せない。L はこの流れのふつうの揺れの中にあった (`forecast-scenarios.ts`・`f3-harness.ts`・`run-f3-report.ts`)
+- **次**: 台帳 `## 予定` は空。提案は C11、
   保留は C50 (自前の蓄積の初読み、各ジョブ 10 ビルド以上になってから)。詳細は `docs/roadmap.md`
 - 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
 
@@ -118,6 +120,7 @@ server/src/      Node.js / TypeScript
   snapshot-curator.ts     $U。タイル選出と統計判定 (Šidák・連続性補正・isScorable・帰無 independent/overdispersed/variogram)
   comparison.ts           $Q[compare] を解決して採点する唯一の場所 (package が comparison を名乗る)
   forecast.ts / forecast-monitor.ts   $F の行 (kriging、virtual: true) と較正の常時監視
+  forecast-scenarios.ts / f3-harness.ts   C47 の F3: $F の区間から楽観・基準・悲観と名乗り、植え込みの下り坂で測るハーネス (本番には未配線)
   calibration.ts          誤警報率/検出力の測定器 (レンズを引数に取る)
   q-collector-binding.ts / q-retention-binding.ts   $Q → StCollector / retention の動的 bind
   stream-profile.ts       定数の束を名前で選ぶ (mock = 従来 / test-stream)
