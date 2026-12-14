@@ -19,50 +19,17 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-12-06、C47 まで)
+## 現在地 (2026-12-15、C51 まで)
 
-- **Phase 0 + Phase 1 完了**。L1〜L5 (足場・Brain write surface・ClaudeBrain・レンズチェーン・参照ゾーン) 完了。テスト 875 件
-- **実データ較正期間 (Wikimedia / OTel、第 1〜5 段階) は完了**。収集は 2026-11-17 に停止 (タスク無効化・データ保持)。未使用の保留期間は無い
-- **いまの実データは公開 CI の試験結果 (Kubernetes Prow、`data/prow/`)**。1 時間窓 × 参照 30 窓の構成 (`LIGHTHOUSE_PROFILE=test-stream`)・
-  持続の名乗り (`/persistence`)・粗窓発火からのグループ別自動 replay まで本番配線済み (C12〜C28)。`mock` が既定で従来のまま
-- **C25 (2026-11-27)**: 本物の回帰がある流れは **Mozilla Treeherder `autoland`** に決定 (人の分類 fixed by commit つき、2 日で回帰 26 塊。Prow の非ゲート定期ジョブは 7 日で回帰 0)。
-  ジョブ単位・同じジョブ種は push の約 5% でしか走らない、という制約がある
-- **C29 (2026-11-27)**: Treeherder 14 日の本物の回帰 156 件で本番の配線を測った (`data/treeherder/`、`run-treeherder-c29-report`)。ジョブ種の持続が 90% を拾い 3/4 は修正の push より先、ただし名乗りの 4 割は flaky。
-  粗窓の下向きタイルは 37%、固定 10 件の同時多発はこの流れでは「忙しい時間」を拾うだけ、OS 系統での帰属は弱い
-- **C35 (2026-11-27)**: 持続の名乗りに opt-in の flaky の履歴 (直近 10 回の失敗の割合) を添える。名乗りは落とさない。別の 14 日 (10-24〜11-06) で読む前に固定した 2 判定が成立 (札の差 31 ポイント・quiet の精度 60% 対 全体 48%)
-- **C36 (2026-11-27)**: その履歴を本番の `/persistence`・SSE・dashboard に `LIGHTHOUSE_PERSIST_HISTORY=N` の opt-in で載せた (値は Treeherder で決めたもので Prow では未測定と応答が名乗る)
-- **C34 (2026-11-28)**: 参照 30 窓の失敗数分布に対する相対的な同時多発検出 (`relativeFailureBurst`, opt-in)。上位 10% トリム平均 + 3×scale・最小 3 件・参照 8 窓未満は盲目。確認範囲 (Treeherder 10-24〜11-06 + Prow 89 日) で事前登録した 3 基準が 3/3 成立 (回帰なし失敗窓 4.6% 対 `fixed10` 61.1%、回帰窓との差 +16.9 pt、Prow 10/10・単発 0/379)
-- **C30 (2026-11-28)**: 自前の試験結果・CI をリアルタイム投入する `POST /ingest/build` (`LIGHTHOUSE_SOURCE=ingest`, opt-in)。JSON と JUnit XML (`node --test --test-reporter=junit` 対応) を受け取り `RetentionBuffer`・`PersistenceDetector` (`/persistence`・SSE・任意 `LIGHTHOUSE_PERSIST_HISTORY=N`) へ供給
-- **C37 (2026-11-28)**: 自前のプロジェクトの試験を `ingest` で常時流す。送り手 `server/scripts/lighthouse-test.mjs` (`npm test` が通る・`LIGHTHOUSE_INGEST_URL` 未設定なら素通し・送れなくても終了コードは不変)、
-  受けたビルドを再起動をまたいで保つ `LIGHTHOUSE_INGEST_LOG` (opt-in)、窓を出さない常駐 `server/scripts/run-lighthouse-ingest.ps1`、`/status` の `liveReference` (`ingest` のときだけ。粗窓の参照が盲目か)。dcp-lighthouse と agent-hub の実の試験で、名乗りが再起動の前後で一致することまで確認
-- **C38 (2026-11-28)**: `LIGHTHOUSE_INGEST_LOG_KEEP_HOURS=N` (opt-in、保持 34 時間未満は拒否) で、起動時に N 時間より古いビルドを先頭行のチェックポイント (検出器の状態・名乗り・通算・再送の記憶) へ畳む。
-  ただ消すと続いている連続失敗を二度名乗るため。常駐は 168 時間で有効・タスク `dcp-lighthouse-ingest` (ログオン時) に登録・`LIGHTHOUSE_INGEST_URL` を常設
-- **C39 (2026-11-28)**: `LIGHTHOUSE_RELATIVE_BURST=1` (opt-in、`test-stream` のみ) で C34 の相対の同時多発を本番の粗窓に載せ、その窓も `#regroup` で自動 replay。SSE・`/status` の `relativeBurst` が値・「この流れでは未測定」・盲目かを名乗る。
-  Prow 89 日を本番の配線に流して C34 の数えと窓・件数が一致 (`run-prow-c39-report`)。全 pass の参照では届いた replay がジョブ別に盲目 (帰属は C18)。常駐の受け手では C43 で有効
-- **C40 (2026-11-28)**: `CurationOptions.exactBinaryTail` (opt-in) で 2 値の窓を件数によらず厳密な Beta-Binomial の mid-p で読む (`betaBinomialTail`、外向きの漸化式・証明できるときだけ打ち切り)。
-  既定は gate の z が 2,000 → 2,001 件で跳ねる (失敗 3 件で −3.96 → −13.29)。`selection.exactBinaryTail` で名乗る。本番の配線には未投入
-- **C18 (2026-11-29)**: `CurationOptions.allPassBinaryNull` (opt-in、C40 を内側で有効にする) で全 pass かつ {0,1} の参照を厳密な帰無で採点 (述語 `referenceYardstick` 1 つ・`minFailures` 2 未満の dip は `allPassNull` に名乗る・step は検定しない)。
-  探索 (Prow 89 日) で線を決めてコミットし、未使用の 11-16〜11-27 で 16/16 成立 (`run-prow-c18-report --confirm`)。ジョブ別 1 時間窓の盲目を 0 にし誤発火は増えないが、全 pass の参照の上の得は確認範囲では現れず、e2e の 1 試験の植え込みは C40 の分で 9/20 → 5/20
-- **C41 (2026-11-29)**: `LIGHTHOUSE_ALL_PASS_NULL=1` (opt-in、`test-stream` のみ) で C18 を自動の `#regroup` replay だけに配線 (`replayComparator` が view で選ぶ。粗窓・RuleBrain の replay は出荷のまま)。replay の SSE と `/status` の `allPassNull` が線・「この流れでは未測定」・採点数と抑止数を名乗る。
-  1 試験の回帰の捕捉が落ちるのは user 判断で受け入れ。常駐の受け手では C43 で有効
-- **C42 (2026-11-29)**: 全 pass の帰無でグループ別のとき、package の `referenceUsable` を「採点できたグループがあれば真」にした (1 ジョブの {0,1} 以外の窓で、別ジョブの dip が立つのに盲目と名乗っていた。Prow と `ingest` では起きない)
-- **C43 (2026-11-30)**: 常駐の受け手 (`run-lighthouse-ingest.ps1`) で C39・C41 をセットで有効にした (user 決定)。粗窓の保持幅は 34 時間のままで、自前の `ingest` の主力は `/persistence`。
-  確認は起動・名乗り・復元まで。散発実行では間が空くたびに C39 も盲目に戻り (参照 8 窓が要る)、常駐の流れでの発火・採点はまだ無い
-- **C44 (2026-12-03)**: 送り手 `lighthouse-test.mjs` は、送るときだけ Windows で PATH に `sh` が無ければ Git の `usr\bin` を先頭に足す (名乗る)。
-  PowerShell から送ると `sh` を起こす試験が落ち、偽の持続の名乗りが立っていた。なお `/persistence` は名乗りの**履歴**で、後で通っても消えない
-- **C45 (2026-12-03)**: 決定の型ごとの可逆性 (`DECISION_REVERSIBILITY` / `reversibilityOf`、`replayRequest` だけが `reversible`) を `brain-adapter.ts` の 1 か所で宣言し、`ShadowBrain` の通算と `/brain` が読む。
-  `LIGHTHOUSE_BRAIN_LOG=<path>` (opt-in、`BRAIN_MODE=claude` のみ) で `ClaudeBrain` の審議の生出力を JSONL に残し、`replayBrainLog` で API 呼び出しゼロのまま別の関所に通し直せる。C46・C47 の前提
-- **C46 (2026-12-03)**: `BRAIN_MODE=curated` (shadow のみ・`mock` のみ) — `ClaudeBrain` の継ぎ目 `planner` に `CuratedPlanner` を差し、curator の live package の旗 (baseline 以外のタイル・相対の同時多発、同じ領域は 1 回) でだけ訊く。
-  プロンプトはレンズ・span・保持・軸・MDE・参照の健全性だけで、答えは `reversible` と `noAction` に限る (断定型は `outOfChannel`)。replay の span はコードが入れる。スタブでの配線確認まで、実モデルの測定は未実施
-- **C48 (2026-12-05)**: 案 2 (C38 の畳み込みの実走)・案 3 (C36・C39・C41 のブラウザ目視と配信の不具合 3 つ) で閉じ、残りを C49〜C51 に分けた
-- **C49 (2026-12-05)**: agent-hub の `npm test` は `LIGHTHOUSE_TEST_SENDER` (送り手の絶対パス、ユーザ環境変数) があるときだけ送り手を `--job agent-hub` で通す (実装は agent-hub の C199)。
-  チームのセッションの試験も常駐へ届く。`test:coverage` と CI は通らない
-- **C51 (2026-12-05)**: dashboard の C39・C41 の注記を一句 + `(basis)` に短くし、mock 以外のソースではシナリオ・Stop のボタンを隠した。C41 の採点グループ名の注記を画面で確認
-- **C47 (2026-12-06)**: F3 (`$F` の区間から悲観のシナリオが L = 24 時間の中央値 − 0.10 を割る名乗り) を記録済み Wikimedia の植え込みで測った。K2 (curator の dip より中央値 11 窓先) は成立、
-  K1 (39%)・K3 (誤名乗り 22%) は不成立で本番には載せない。L はこの流れのふつうの揺れの中にあった (`forecast-scenarios.ts`・`f3-harness.ts`・`run-f3-report.ts`)
-- **次**: 台帳 `## 予定` は空。提案は C11、
-  保留は C50 (自前の蓄積の初読み、各ジョブ 10 ビルド以上になってから)。詳細は `docs/roadmap.md`
-- 数値・日付つきの経緯を知りたいときは `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 600 KB 超)
+- Phase 0 + Phase 1、L1〜L5 完了。テスト 875 件
+- 実データ較正 (Wikimedia / OTel、第 1〜5 段階) は完了。収集は 2026-11-17 に停止 (タスク無効化・データ保持)、未使用の保留期間は無い
+- 実データ: Kubernetes Prow (`data/prow/`、`test-stream` = 1 時間窓 × 参照 30 窓、本番配線 C12〜C28) と、本物の回帰がある Mozilla Treeherder `autoland` (`data/treeherder/`、C25・C29: ジョブ種の持続が回帰の 90% を拾うが名乗りの 4 割は flaky)
+- 追加機能はすべて opt-in (環境変数は「起動・テスト」): `ingest` と送り手 (C30・C37・C38・C44)、flaky の履歴 (C35・C36)、相対の同時多発 (C34・C39)、全 pass の参照の採点 (C18・C40〜C42。1 試験の回帰の捕捉が落ちるのは user 判断で受け入れ)
+- 常駐の受け手は C36・C39・C41 が有効 (C43)、agent-hub の試験も届く (C49)。散発実行では C39 が盲目に戻り、常駐の流れでの発火・採点はまだ無い
+- Brain: 可逆性の宣言と審議ログ (C45)、`curated` shadow (C46、実モデルの測定は未実施)
+- C47 (F3): K2 成立・K1/K3 不成立で本番には載せない
+- **次**: 台帳 `## 予定` は空。提案は C11、保留は C50 (各ジョブ 10 ビルド以上になってから)
+- 数値・日付つきの経緯は `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 700 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |
 |---|---|---|
