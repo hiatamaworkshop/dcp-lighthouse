@@ -96,7 +96,7 @@ ANTHROPIC_API_KEY=sk-... node dist/run-ab-strategy-b.js --arm=curated_context --
 
 ## ステータス
 
-2026-12-15 時点の要約。項目 (`C<n>`) ごとの結果と判断待ちは [docs/roadmap.md](docs/roadmap.md)、数値と経緯は
+2026-12-18 時点の要約。項目 (`C<n>`) ごとの結果と判断待ちは [docs/roadmap.md](docs/roadmap.md)、数値と経緯は
 [docs/devlog/ROADMAP_BRIEF.md](docs/devlog/ROADMAP_BRIEF.md)。新しい機能はどれも opt-in で、既定の出力は変えない。
 
 | 区分 | できていること・分かったこと |
@@ -106,11 +106,11 @@ ANTHROPIC_API_KEY=sk-... node dist/run-ab-strategy-b.js --arm=curated_context --
 | 本体 (L1–L5) | Brain の書込面、ClaudeBrain (shadow 併走。識別がノイズから選ばれるので昇格は見送り)、レンズチェーン、参照ゾーン |
 | 較正 (Wikimedia / OTel、完了) | 比較は `$Q[compare]` に宣言。variogram の帰無は平常の量の窓で較正が取れる。`$F` (kriging) は持続の予測より区間が 23% 狭い |
 | 公開 CI (Prow / Treeherder) | 本番の 10 s・1 s 窓はほぼ盲目で、1 時間窓 × 参照 30 窓が要る。持続の名乗り、flaky の履歴、相対の同時多発、全 pass の参照の採点 |
-| 自前の試験 (`ingest`) | `POST /ingest/build`、送り手、常駐の受け手。常駐の流れで粗窓の発火・採点はまだ無い (初読みは C50) |
+| 自前の試験 (`ingest`) | `POST /ingest/build`、送り手、常駐の受け手。この送信の量で働くのは持続の名乗りだけで、相対の同時多発は参照窓が足りず盲目 (C50) |
 | Brain の次段 | 決定の可逆性と審議の記録 (C45)、curator の旗でだけ訊く `curated` (C46、実モデルは未測定) |
 | 予見の名乗り (F3、C47) | 植え込みで 3 基準のうち 2 つが不成立。本番には載せない |
 
-次: 予定は空。提案は C11、保留は C50。
+次: 予定は空。提案は C11。
 
 ## 実データ較正期間の運用
 
