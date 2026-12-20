@@ -1,9 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -208,6 +208,166 @@ describe("scripts/lighthouse-test.mjs finds sh on Windows (ROADMAP C44)", () => 
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+type CommitUnderTest = (
+  cwd: string,
+  ops?: { runGit?: (cwd: string, args: string[]) => Buffer | undefined; readFile?: (path: string) => Buffer },
+) => string | undefined;
+
+/** A throwaway repository with one commit; the user's git config (signing, hooks, excludes) is not read. */
+function repo(): { dir: string; head: string; git: (...args: string[]) => string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "lh-sender-git-"));
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: join(dir, "no-such-config"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.invalid",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.invalid",
+  };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, encoding: "utf-8" }).trim();
+  git("init", "-q");
+  writeFileSync(join(dir, ".gitignore"), "ignored.log\nbuild/\n");
+  mkdirSync(join(dir, "sub"));
+  writeFileSync(join(dir, "sub", "tracked.txt"), "one\n");
+  git("add", ".gitignore", "sub/tracked.txt");
+  git("commit", "-q", "-m", "first");
+  return { dir, head: git("rev-parse", "HEAD"), git, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+describe("scripts/lighthouse-test.mjs hashes untracked files into the dirty commit (ROADMAP C54)", () => {
+  const load = async () =>
+    (await import(new URL("../scripts/lighthouse-test.mjs", import.meta.url).href)) as {
+      commitUnderTest: CommitUnderTest;
+      UNTRACKED_CONTENT_CAP: number;
+    };
+  const dirtyOf = (head: string) => new RegExp(`^${head}\\+dirty\\.[0-9a-f]{12}$`);
+
+  it("a clean tree is HEAD, and files .gitignore ignores do not make it dirty", async () => {
+    const { commitUnderTest } = await load();
+    const r = repo();
+    try {
+      assert.equal(commitUnderTest(r.dir), r.head);
+      writeFileSync(join(r.dir, "ignored.log"), "noise\n");
+      mkdirSync(join(r.dir, "build"));
+      writeFileSync(join(r.dir, "build", "out.js"), "noise\n");
+      assert.equal(commitUnderTest(r.dir), r.head);
+      assert.equal(commitUnderTest(join(r.dir, "sub")), r.head);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("a file not yet added makes the commit dirty, and its content or path changes the hash", async () => {
+    const { commitUnderTest } = await load();
+    const r = repo();
+    try {
+      const file = join(r.dir, "new.test.ts");
+      writeFileSync(file, "aaa\n");
+      const first = commitUnderTest(r.dir) ?? "";
+      assert.match(first, dirtyOf(r.head));
+      assert.equal(commitUnderTest(r.dir), first, "the same files give the same hash");
+      assert.equal(commitUnderTest(join(r.dir, "sub")), first, "a file outside the folder the tests run in counts");
+
+      writeFileSync(file, "bbb\n");
+      const edited = commitUnderTest(r.dir) ?? "";
+      assert.match(edited, dirtyOf(r.head));
+      assert.notEqual(edited, first, "content, at the same size");
+
+      renameSync(file, join(r.dir, "renamed.test.ts"));
+      const renamed = commitUnderTest(r.dir) ?? "";
+      assert.match(renamed, dirtyOf(r.head));
+      assert.notEqual(renamed, edited, "path");
+
+      writeFileSync(join(r.dir, "sub", "tracked.txt"), "two\n");
+      assert.notEqual(commitUnderTest(r.dir), renamed, "a tracked edit beside it");
+      writeFileSync(join(r.dir, "sub", "tracked.txt"), "one\n");
+      rmSync(join(r.dir, "renamed.test.ts"));
+      assert.equal(commitUnderTest(r.dir), r.head);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("an untracked nested repository counts by its path and does not stop the commit", async () => {
+    const { commitUnderTest } = await load();
+    const r = repo();
+    try {
+      r.git("init", "-q", "nested");
+      writeFileSync(join(r.dir, "nested", "inside.txt"), "x\n");
+      assert.match(commitUnderTest(r.dir) ?? "", dirtyOf(r.head));
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("a file over the size cap is not read: its size and modification time stand for it", async () => {
+    const { commitUnderTest, UNTRACKED_CONTENT_CAP } = await load();
+    const r = repo();
+    try {
+      const file = join(r.dir, "big.dat");
+      const at = new Date("2026-01-01T00:00:00Z");
+      const read: string[] = [];
+      const readFile = (path: string) => (read.push(path), readFileSync(path));
+      const commit = (size: number, fill: string, mtime = at) => {
+        writeFileSync(file, Buffer.alloc(size, fill));
+        utimesSync(file, mtime, mtime);
+        return commitUnderTest(r.dir, { readFile }) ?? "";
+      };
+
+      const big = commit(UNTRACKED_CONTENT_CAP + 1, "a");
+      assert.match(big, dirtyOf(r.head));
+      assert.equal(read.length, 0);
+      assert.equal(commit(UNTRACKED_CONTENT_CAP + 1, "b"), big, "the content is not part of the hash");
+      assert.notEqual(commit(UNTRACKED_CONTENT_CAP + 2, "a"), big, "size");
+      assert.notEqual(commit(UNTRACKED_CONTENT_CAP + 1, "a", new Date("2026-01-02T00:00:00Z")), big, "modification time");
+
+      const atCap = commit(UNTRACKED_CONTENT_CAP, "a");
+      assert.equal(read.length, 1, "a file at the cap is read");
+      assert.notEqual(commit(UNTRACKED_CONTENT_CAP, "b"), atCap);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("is undefined when an untracked file cannot be read, a git call fails, or there is no repository", async () => {
+    const { commitUnderTest } = await load();
+    const r = repo();
+    const plain = mkdtempSync(join(tmpdir(), "lh-sender-nogit-"));
+    try {
+      writeFileSync(join(r.dir, "new.txt"), "x\n");
+      const denied = () => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      };
+      assert.equal(commitUnderTest(r.dir, { readFile: denied }), undefined);
+      for (const failing of ["HEAD", "diff", "--show-toplevel", "ls-files"]) {
+        const runGit = (cwd: string, args: string[]) =>
+          args.includes(failing) && !(failing === "HEAD" && args[0] === "diff") ? undefined : Buffer.from(execFileSync("git", args, { cwd }));
+        assert.equal(commitUnderTest(r.dir, { runGit }), undefined, `failing ${failing}`);
+      }
+      assert.equal(commitUnderTest(plain), undefined);
+    } finally {
+      r.cleanup();
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it("sends the dirty commit for a test file that was never added", async () => {
+    const r = repo();
+    try {
+      writeFileSync(join(r.dir, "x.test.mjs"), `import { it } from "node:test";\nit("passes", () => {});\n`);
+      await withReceiver(200, async (url, got) => {
+        const run = await runSender(r.dir, url);
+        assert.equal(run.code, 0);
+        assert.equal(got.length, 1);
+        assert.match(new URL(got[0]!.url, "http://x").searchParams.get("commit") ?? "", dirtyOf(r.head));
+      });
+    } finally {
+      r.cleanup();
     }
   });
 });

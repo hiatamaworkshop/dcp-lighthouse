@@ -4,10 +4,14 @@
 
 ## 予定
 
-- [ ] C54
-
 ## 閉じた項目
 
+- [x] C54 送り手 `lighthouse-test.mjs` の dirty commit ハッシュに未追跡ファイルを含める (2026-12-20, user の言葉で閉じた。レビューは無し。完了条件 3 件を確認。npm test 898 件成功。記録は ROADMAP_BRIEF の 2026-12-20（2）の節)
+  - `commitUnderTest` はリポジトリのトップで `ls-files --others --exclude-standard -z` を実行し（cwd 配下しか列挙しないため。`npm test` は `server/` で走る）、パス順に 1 ファイルずつ読んで追跡差分のハッシュに続ける。追跡差分だけのときの値は従来と同じ
+  - サイズ上限は 1 ファイル 1 MiB（`UNTRACKED_CONTENT_CAP`）。超える分は読まず size + mtime を入れる（両方が同じ編集は見えない。触っただけでもハッシュは変わる）。読み取りと `git` の失敗は `undefined`
+  - symlink はリンク先の文字列（試験は無い）、未追跡の入れ子リポジトリはパスだけ（中の変更は見えない）
+  - 確認: 追加 6 件（一時 git リポジトリ）。実ツリーでは、このリポジトリがルートと `server/` から同じ `HEAD+dirty.<hash>`、clean な agent-hub が `HEAD`
+  - took the default without an answer: (1) the untracked .claude/settings.local.json.bak makes every npm test here send a dirty commit — left as is
 - [x] C53 `CuratedPlanner` のプロンプトと文脈を本番の `lensGate` の契約に揃える (2026-12-20, user の言葉で閉じた。レビューは無し。完了条件 3 件を確認。npm test 892 件成功。記録は ROADMAP_BRIEF の 2026-12-20（2）の節)
   - `curated-brain.ts` の `lensConstraintsOf(gate)` が、本番の `refuseUnrunnableLens` に試し用のレンズを通して `epochAlign`・`decay`・`quantiles` の 3 制約を読む（条件は写していない）。`BRAIN_MODE=curated` は審議のたびに読み直す
   - プロンプトは `align` を常に案内し、通らないフィールドは名指しで「設定しない」と書く
@@ -237,19 +241,6 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C54. 送り手 `lighthouse-test.mjs` の dirty commit ハッシュに未追跡ファイルを含める
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (2) (および C50 の 2026-12-18 記録)。
-`server/scripts/lighthouse-test.mjs` の `commitUnderTest` は `git diff HEAD --binary` だけで dirty ハッシュを作るため、`git add` 前の新規ファイル (`*.ts`・`*.test.ts`) だけを追加・編集して試験を走らせると clean な `HEAD` (または同じ dirty ハッシュ) と同一 commit になり、`PersistenceDetector` の「同一 commit で一度 pass した試験は連続失敗でも名乗らない」規則と干渉し得る。
-
-- `git ls-files --others --exclude-standard -z` で未追跡ファイルを取得し、パスと内容 (過大なファイルでメモリを食いつぶさないサイズ上限つき) を dirty ハッシュの入力に含める
-- clean tree (追跡差分なし・未追跡ファイルなし) では従来どおり `HEAD` を返し、`git` 呼び出しや読み取りに失敗したときは fail-closed (`undefined`) を保つ
-
-#### 完了条件
-- [ ] clean tree (追跡差分なし・未追跡ファイルなし) では従来どおり `HEAD` を返し、`.gitignore` で無視されるファイルだけでは dirty にならない試験がある
-- [ ] `git add` 前の未追跡ファイルがあるとき `HEAD+dirty.<hash>` になり、未追跡ファイルのパスまたは内容が変わると `<hash>` が変わる試験がある
-- [ ] 大きな未追跡ファイルに対するサイズ上限処理と読み取り失敗時の fail-closed (`undefined`) に試験があり、`npm test` が通る
 
 ### C55. `CuratedBrain` のレンズ選択を、決定論の固定 replay を帰無仮説に置いて測るハーネス
 状態: 提案
