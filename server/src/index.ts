@@ -18,10 +18,9 @@ import { TestorAdapter, testEventExtractor } from "./testor-adapter.js";
 import { RetentionBuffer } from "./retention-buffer.js";
 import { bindPipelineRetention } from "./q-retention-binding.js";
 import { ObservationOverlay } from "./lens-view.js";
-import { validateObserveParams } from "./lens.js";
 import type { QObserveParams } from "./q-registry.js";
 import type { SnapshotPackage } from "./snapshot-curator.js";
-import { Comparator, assertComparable } from "./comparison.js";
+import { Comparator } from "./comparison.js";
 import { WindowHistory } from "./window-history.js";
 import { resolveStreamProfile } from "./stream-profile.js";
 import {
@@ -367,10 +366,15 @@ const CLAUDE_BRAIN_INTERVAL_MS = Number(process.env.CLAUDE_BRAIN_INTERVAL_MS ?? 
  * summarizable (the variogram null, 2026-10-14 (10)). Judged against the row
  * in force when the proposal is parsed; a later write can still make an
  * accepted lens fail at replay, which the replay's catch below logs.
+ *
+ * The rulebook, the comparison and the #fine forecast's summarizable() are
+ * asked of the registry itself (registry.check on the row a replayRequest
+ * writes), not restated here: a copy that checked compare#fine alone passed
+ * first_event and decay lenses that registry.set then refused for
+ * forecast#fine (C52 review, 2026-12-20).
  */
 function refuseUnrunnableLens(lens: QObserveParams): void {
-  validateObserveParams(lens);
-  assertComparable(lens, registry.getCompare("test_result:v1", "fine") ?? {}, true);
+  registry.check("observe:test_result:v1#fine", lens);
   if (
     (lens.agg_func === "median" || lens.agg_func === "percentile") &&
     buffer.getThinningRatio() !== undefined

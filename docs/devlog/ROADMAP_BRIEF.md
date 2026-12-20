@@ -7897,3 +7897,12 @@ Anthropic が公開した研究プレビュー言語 **Rattle** (`anthropics/rat
   - `commitUnderTest` が `git diff HEAD --binary` のみを読むため、`git add` 前の新規ファイル追加・編集中の試験実行が clean `HEAD` と同一 commit になり、`PersistenceDetector` の「同一 commit で一度 pass した試験は flaky とみなす」抑止が誤って効き得る (C50 のログ読みでも確認した境界)。`git ls-files --others --exclude-standard` で拾える未追跡ファイルをサイズ上限・fail-closed つきで dirty ハッシュへ織り込む
 - **C55 (`CuratedBrain` の対・定数 replay 評価ハーネス、提案)**
   - 有料 API を走らせる前に、決定論の固定 replay (`#regroup` 等) を帰無仮説として `CuratedPlanner` の上乗せを測るハーネス。対象ストリーム・シナリオ・基準の事前登録が要るため `提案` で置く
+
+## 2026-12-20 (3) — C52 レビューの指摘 2 件への対応 (関所の一本化・空の `origin`)
+
+- **関所の乖離 (構造)**: `index.ts` の `refuseUnrunnableLens` は `compare#fine` と疎化しか見ず、`registry.set` が C52 から課す `forecast#fine` の `summarizable` (mock で常設) を知らなかった。shadow が `align` 省略や `decay` つきのレンズを出すと `lensGate` は通し、適用経路なら弾かれる二重コピーのズレ (C52・C53 の「took the default without an answer」で未起票だった分)
+  - 案 ① (関所の一本化) を採った。`QRegistry.check(scope, params)` を切り出し (`set` の検査部分そのもの・書込なし)、`refuseUnrunnableLens` は `registry.check("observe:test_result:v1#fine", lens)` + 疎化の検査だけになった。`validateObserveParams`・`assertComparable` の直呼びは消えた
+  - 案 ② (単発 replay を常設 `#fine` と別ビューへ) は採らなかった。RuleBrain の RC replay の書込先と mock の出力が変わり、既定の出力のバイト同一を崩す。自由なレンズが要るなら別項目で起票する
+  - C53 の `lensConstraintsOf` は関所に問うので自動で揃う: mock (`forecast#fine` あり) で `{ epochAlign: true, decay: false, quantiles: false }`、`forecast#fine` が無い構成では従来どおり `{ false, true, true }` (dist に対する手動確認)。mock の `BRAIN_MODE=claude/curated` の shadow はこれまで通っていた `first_event`・`decay`・中央値の提案が `gateRejected` に数えられるようになる
+- **空の `?origin=` (軽微)**: `Number("") = 0` で暗黙に epoch 格子へ切り替わっていた。空白のみの `origin` は `NaN` にしてレンズの規則で 400 (空の `align` と揃えた)
+- 確認: 追加 1 件 (`q-registry.test.ts` の `check()`)、`dashboard.test.ts` の 400 の列に `origin=`・`origin=%20`・`align=` を追加。npm test 899 件成功

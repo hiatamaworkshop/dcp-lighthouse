@@ -383,15 +383,27 @@ export class QRegistry {
    * was configured with, which is the one thing that history exists to answer.
    */
   set(scope: QScope | string, params: QParams): void {
+    const parsed = this.check(scope, params);
+    const key = formatScope(parsed);
+    this.store.set(key, params);
+    this.history.push(["$Q", key, params]);
+    for (const l of this.listeners) l(parsed, params);
+  }
+
+  /**
+   * Everything set() would refuse, without writing: the layer's rulebook and
+   * every write gate (the cross-layer one included), against the rows stored
+   * now. Throws what set() would throw; returns the parsed scope. A caller that
+   * judges a row before writing it (index.ts: refuseUnrunnableLens) asks this
+   * instead of keeping its own copy of the gates (C52 review, 2026-12-20).
+   */
+  check(scope: QScope | string, params: QParams): QScope {
     const parsed = typeof scope === "string" ? parseScope(scope) : scope;
     if (parsed.layer === "observe") validateObserveParams(params as QObserveParams);
     if (parsed.layer === "compare") validateCompareParams(params as QCompareParams);
     if (parsed.layer === "forecast") validateForecastParams(params as QForecastParams);
     for (const g of this.gates.get(parsed.layer) ?? []) g(params, parsed);
-    const key = formatScope(parsed);
-    this.store.set(key, params);
-    this.history.push(["$Q", key, params]);
-    for (const l of this.listeners) l(parsed, params);
+    return parsed;
   }
 
   /**

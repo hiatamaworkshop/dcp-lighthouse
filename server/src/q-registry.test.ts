@@ -377,6 +377,24 @@ describe("QRegistry — cross-layer write contract (ROADMAP C52)", () => {
     refused(reg, `forecast:${S}#fine`, forecast, /decayed/);
   });
 
+  it("check() refuses what set() refuses and writes nothing either way", () => {
+    const reg = gated();
+    reg.set(`observe:${S}#fine`, epoch);
+    reg.set(`compare:${S}#fine`, { null_model: "independent" });
+    reg.set(`forecast:${S}#fine`, forecast);
+    const seen: string[] = [];
+    reg.onChange((s) => seen.push(s.layer));
+    const before = reg.rows();
+    // The independent null alone would pass these; the #fine forecast does not.
+    assert.throws(() => reg.check(`observe:${S}#fine`, offGrid), /align:"epoch"/);
+    assert.throws(() => reg.check(`observe:${S}#fine`, decayed), /decayed/);
+    assert.throws(() => reg.check(`observe:${S}#fine`, { window_ms: -1 }), RangeError); // the rulebook too
+    assert.deepEqual(reg.check(`observe:${S}#fine`, { ...epoch, window_ms: 500 }), { layer: "observe", target: S, view: "fine" });
+    assert.deepEqual(reg.rows(), before);
+    assert.deepEqual(seen, []);
+    assert.deepEqual(reg.getObserve(S, "fine"), epoch);
+  });
+
   it("refuses a forecast for a view with no observe row, and an observe that would strand one", () => {
     const reg = gated();
     refused(reg, `forecast:${S}#coarse`, forecast, /no \$Q\[observe\] row/);

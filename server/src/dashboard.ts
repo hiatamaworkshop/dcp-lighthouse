@@ -1017,7 +1017,8 @@ export class DashboardServer {
       const align = q.get("align");
       if (align !== null) lens.align = align as QObserveParams["align"];
       const originRaw = q.get("origin");
-      if (originRaw !== null) lens.origin = Number(originRaw);
+      // A blank origin is refused like a blank align, not read as Number("") = 0 (the epoch grid).
+      if (originRaw !== null) lens.origin = originRaw.trim() === "" ? Number.NaN : Number(originRaw);
       if (!Number.isFinite(fromTs) || !Number.isFinite(toTs) || toTs <= fromTs) {
         jsonHeaders(res, 400);
         res.end(JSON.stringify({ error: "fromTs and toTs must be numbers with toTs > fromTs" }));

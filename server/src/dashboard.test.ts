@@ -882,7 +882,7 @@ test("/control/replay: align and origin put the manual replay on the grid the va
       assert.ok(pkg.tiles.length > 0, `${grid}: scored`);
     }
 
-    for (const bad of ["align=sideways", "align=epoch&origin=abc"]) {
+    for (const bad of ["align=sideways", "align=epoch&origin=abc", "origin=", "align=epoch&origin=%20", "align="]) {
       assert.equal((await fetch(`${base}/control/replay?${span}&${bad}`)).status, 400, bad);
     }
   } finally {
