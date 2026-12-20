@@ -7906,3 +7906,8 @@ Anthropic が公開した研究プレビュー言語 **Rattle** (`anthropics/rat
   - C53 の `lensConstraintsOf` は関所に問うので自動で揃う: mock (`forecast#fine` あり) で `{ epochAlign: true, decay: false, quantiles: false }`、`forecast#fine` が無い構成では従来どおり `{ false, true, true }` (dist に対する手動確認)。mock の `BRAIN_MODE=claude/curated` の shadow はこれまで通っていた `first_event`・`decay`・中央値の提案が `gateRejected` に数えられるようになる
 - **空の `?origin=` (軽微)**: `Number("") = 0` で暗黙に epoch 格子へ切り替わっていた。空白のみの `origin` は `NaN` にしてレンズの規則で 400 (空の `align` と揃えた)
 - 確認: 追加 1 件 (`q-registry.test.ts` の `check()`)、`dashboard.test.ts` の 400 の列に `origin=`・`origin=%20`・`align=` を追加。npm test 899 件成功
+
+## 2026-12-20 (4) — C53 レビュー: 合格・指摘なし。関所の純粋性を前提として明記
+
+- C52 で挙がった関所の乖離は (3) の案 ① で閉じ、`lensConstraintsOf` は `curated-brain.ts` を触らずに追随した (レビューの見立てどおり)
+- 留意点「gate は審議ごとに最大 4 回試し呼びされるので純粋な検査であること」を、`lensConstraintsOf` と `QWriteGate` の注記に書いた (`check()` も書かれない行で書込関所を走らせる)。現在の関所 (`index.ts` の compare・forecast の 2 つと層間の関所) は throw だけで副作用なし。拒否の計数は関所の外 (`ClaudeBrain` の `gateRejected`)

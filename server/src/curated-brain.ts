@@ -68,6 +68,10 @@ export interface LensConstraints {
  * itself about one lens per restriction rather than restating its conditions here: the prompt
  * cannot then disagree with what the answer is judged by. A gate refuses with a RangeError;
  * anything else it throws is a defect and is passed on.
+ *
+ * The gate is called up to four times per deliberation with lenses nobody proposed, so it must be
+ * a pure check: counting a refusal or changing state in it would count these probes too. Report
+ * rejections where a proposal is judged (ClaudeBrain's gateRejected), not inside the gate.
  */
 export function lensConstraintsOf(gate: (lens: QObserveParams) => void): LensConstraints {
   const passes = (extra: QObserveParams): boolean => {

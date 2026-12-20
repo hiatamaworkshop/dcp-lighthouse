@@ -338,6 +338,10 @@ export function validateForecastParams(p: QForecastParams): void {
  * row agrees with what is stored at other scopes (`scope` says where it is
  * going). Throws to refuse; runs before the store, like the rulebook, so a
  * refused row leaves no trace.
+ *
+ * Must be a pure check (no counters, no state): check() runs it for rows that
+ * are never written, and lensConstraintsOf probes through it several times per
+ * deliberation (C53 review, 2026-12-20).
  */
 export type QWriteGate = (params: QParams, scope: QScope) => void;
 
