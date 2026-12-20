@@ -7883,3 +7883,17 @@ Anthropic が公開した研究プレビュー言語 **Rattle** (`anthropics/rat
 4. **「極小の決定論チェッカ + AI の提案探索」の同型性と `$Q` 契約**
    - LLM の推論自体は信用せず候補（実装 + 証明項）だけを出させ、極小の決定論カーネル (`AnTT`) が受理・拒否する構造は、§12 の転写の罠を経て C45・C46 で到達した `CuratedBrain`（可逆なレンズ提案のみ）+ 決定論コア (`isScorable`・`lensGate`・`DECISION_REVERSIBILITY`) と同型である
    - Rattle がソースから機械語バイト列まで意味論保存を契約で縛るのと同様、現在 `CLAUDE.md` に散文で置いている統計層の不変条件（`median` のプール不可、疎化時の実保持 `count` 保存、`allPassBinaryNull` の `{0,1}` 無加重制約など）を、将来 `$Q` レンズ合成の宣言的な事前・事後条件（パイプライン契約）として表現する方向は有力な設計候補になる
+
+## 2026-12-20 (2) — C52〜C55 の起票: `$Q` の層間書込契約・`CuratedPlanner` の制約整合・送り手の未追跡ファイル
+
+現状の実装 (`server/src/`・`server/scripts/`) を点検し、実行時へ漏れる契約の隙間と日常 `ingest` 運用の改善を **C52〜C54** (決定) と **C55** (提案) に分けて `docs/roadmap.md` へ起票した。実装は別チームへ依頼する。
+
+- **C52 (`$Q` の層をまたぐ書込契約と `/control/replay` の格子指定)**
+  - `q-registry.ts` の `QWriteGate` は `(params)` しか受け取らず `scope` (`target`・`view`) を知らないため、`observe`・`compare`・`forecast` の単層検証は通っても、同じビューに跨る不変条件 (`assertComparable`・`summarizable`・対応する `observe` の有無) が `registry.set` 時に閉じない。結果として、不整合な組が swap history (`registry.rows()`) に採用済みとして残ったあと、毎秒の `forecastMonitor` や `/forecast` で `RangeError` を投げる経路が残っている。フォールバック行 (`compare:test_result:v1` など `#view` なし) への書込が、それを継承する `#coarse`・`#fine` に波及する点も書込関所で検査する
+  - あわせて `dashboard.ts` の `/control/replay` は `{ window_ms }` 固定 (`align` 省略 = `"first_event"`) のため、`/control/compare` を `null_model=variogram` に切り替えると 400 で手動 replay 不能になる。未指定時の既定出力はバイト同一に保ったまま、任意の `align` (および `origin`) クエリ引数を通す
+- **C53 (`CuratedPlanner` のプロンプトと `lensGate` の契約整合)**
+  - `curated-brain.ts` の `CURATED_PREAMBLE` は `align` を案内せず、`decay` を無条件に案内しているため、リプレイ先の `compare` が `variogram` (要約履歴つき) になったり疎化つきの保持構成と組み合わさると、プロンプトに忠実な提案ほど `index.ts` の `refuseUnrunnableLens` で `gateRejected` になる。`CuratedEnvironment` / `CuratedContext` に有効なレンズ制約を渡し、禁止語秘匿 (`curated-brain.test.ts` の転写防止テスト) を保ったまま案内を `lensGate` と一致させる
+- **C54 (`lighthouse-test.mjs` の未追跡ファイル込み dirty ハッシュ)**
+  - `commitUnderTest` が `git diff HEAD --binary` のみを読むため、`git add` 前の新規ファイル追加・編集中の試験実行が clean `HEAD` と同一 commit になり、`PersistenceDetector` の「同一 commit で一度 pass した試験は flaky とみなす」抑止が誤って効き得る (C50 のログ読みでも確認した境界)。`git ls-files --others --exclude-standard` で拾える未追跡ファイルをサイズ上限・fail-closed つきで dirty ハッシュへ織り込む
+- **C55 (`CuratedBrain` の対・定数 replay 評価ハーネス、提案)**
+  - 有料 API を走らせる前に、決定論の固定 replay (`#regroup` 等) を帰無仮説として `CuratedPlanner` の上乗せを測るハーネス。対象ストリーム・シナリオ・基準の事前登録が要るため `提案` で置く

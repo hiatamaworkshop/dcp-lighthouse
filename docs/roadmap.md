@@ -4,6 +4,9 @@
 
 ## 予定
 
+- [ ] C52
+- [ ] C53
+- [ ] C54
 
 ## 閉じた項目
 
@@ -225,3 +228,51 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
+
+### C52. `$Q` の層をまたぐ書込契約 (`observe`・`compare`・`forecast`) を閉じ、手動 replay の格子指定を通す
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (2)。
+`QWriteGate` (`q-registry.ts`) は `(params)` しか受け取らず書込先の `QScope` を知らないため、`observe`・`compare`・`forecast` をまたぐ不変条件 (`assertComparable`・`summarizable`・対応する `observe` の有無) が `registry.set` 時に閉じず、不整合な組が swap history に残ったまま後段の tick や `/forecast` で `RangeError` になる。また `/control/replay` (`dashboard.ts`) は `{ window_ms }` 固定 (`align` 省略 = `"first_event"`) のため、`/control/compare` を `null_model=variogram` に切り替えると 400 で手動 replay が動かなくなる。
+
+- `QWriteGate` に第 2 引数 `scope: QScope` を渡し、`observe`・`compare`・`forecast` のどの順で書かれても、その書込で有効な組が変わるビュー (`#view` なしのフォールバック行を継承する `#coarse`・`#fine` 等を含む) の整合を書込時に検査する
+- `/control/replay` は未指定時の既定出力をバイト同一に保ったまま、任意の `align` (および `origin`) クエリ引数をレンズへ通す
+
+#### 完了条件
+- [ ] `QWriteGate` が `(params, scope)` を受け取り、`observe`・`compare`・`forecast` のどの順で `registry.set` しても、影響するビューの `assertComparable(..., true)` または `summarizable` 違反 (および有効な `observe` 行が無いビューへの `forecast` 書込) を `RangeError` で拒否し、`registry.rows()` に残らない
+- [ ] `#view` なしのフォールバック行 (`compare:test_result:v1` 等) への書込でも、それを継承するビュー (`#coarse`・`#fine` 等) の有効な `observe` 行との整合が検査され、`/control/compare`・`/control/forecast`・`/control/coarse-downsample` の不整合な書込が HTTP 400 で返る試験がある
+- [ ] `/control/replay` が任意の `align` (および `origin`) クエリ引数を受け取り、`null_model=variogram` 下で `align=epoch` の手動 replay が HTTP 200 で採点される試験があり、`align` 未指定時の既定出力は従来とバイト同一である
+- [ ] 既定の構成 (`mock`・`test-stream`) の起動と出力が不変で、`npm test` が通る
+
+### C53. `CuratedPlanner` のプロンプトと文脈を本番の `lensGate` の契約に揃える
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (2)。
+`curated-brain.ts` の `CURATED_PREAMBLE` は設定可能なフィールドに `align` を載せておらず (省略時は `"first_event"` に解決)、かつ `decay` を無条件に案内しているため、リプレイ先の `compare` が `null_model: "variogram"` (要約履歴つき) になったり疎化つきの保持構成と組み合わさると、プロンプトに忠実な提案ほど `index.ts` の `refuseUnrunnableLens` で `gateRejected` になる。
+
+- `CuratedEnvironment` / `CuratedContext` にリプレイ先のレンズ制約 (`align: "epoch"` が必須か・`decay` が許されるか等、`compare` と保持構成から決まる条件) を任意フィールドとして持たせ、`index.ts` の `BRAIN_MODE=curated` 配線から渡す (省略時は既存の単体試験と後方互換)
+- `renderCuratedPrompt` が `align` と現在の制約を明示し、通らないフィールドを有効な選択肢として案内しないようにする。判定結果の秘匿不変条件 (`tile`・`sigma`・`z`・形の名前などを漏らさない) はそのまま維持する
+
+#### 完了条件
+- [ ] `CuratedEnvironment` / `CuratedContext` がリプレイ先のレンズ制約を受け取れ、`index.ts` の `BRAIN_MODE=curated` が本番の `refuseUnrunnableLens` (`compare` 行と保持の疎化) と一致する制約を渡している
+- [ ] `renderCuratedPrompt` が `align` と有効なレンズ制約を案内し、`null_model: "variogram"` (要約履歴つき) の制約下で `decay` や `first_event` を有効な提案として案内しない試験がある
+- [ ] `curated-brain.test.ts` の判定秘匿試験 (禁止語・数値漏れなし) をすべて満たし、`BRAIN_MODE=rule` / `claude` の挙動・出力が不変で、`npm test` が通る
+
+### C54. 送り手 `lighthouse-test.mjs` の dirty commit ハッシュに未追跡ファイルを含める
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (2) (および C50 の 2026-12-18 記録)。
+`server/scripts/lighthouse-test.mjs` の `commitUnderTest` は `git diff HEAD --binary` だけで dirty ハッシュを作るため、`git add` 前の新規ファイル (`*.ts`・`*.test.ts`) だけを追加・編集して試験を走らせると clean な `HEAD` (または同じ dirty ハッシュ) と同一 commit になり、`PersistenceDetector` の「同一 commit で一度 pass した試験は連続失敗でも名乗らない」規則と干渉し得る。
+
+- `git ls-files --others --exclude-standard -z` で未追跡ファイルを取得し、パスと内容 (過大なファイルでメモリを食いつぶさないサイズ上限つき) を dirty ハッシュの入力に含める
+- clean tree (追跡差分なし・未追跡ファイルなし) では従来どおり `HEAD` を返し、`git` 呼び出しや読み取りに失敗したときは fail-closed (`undefined`) を保つ
+
+#### 完了条件
+- [ ] clean tree (追跡差分なし・未追跡ファイルなし) では従来どおり `HEAD` を返し、`.gitignore` で無視されるファイルだけでは dirty にならない試験がある
+- [ ] `git add` 前の未追跡ファイルがあるとき `HEAD+dirty.<hash>` になり、未追跡ファイルのパスまたは内容が変わると `<hash>` が変わる試験がある
+- [ ] 大きな未追跡ファイルに対するサイズ上限処理と読み取り失敗時の fail-closed (`undefined`) に試験があり、`npm test` が通る
+
+### C55. `CuratedBrain` のレンズ選択を、決定論の固定 replay を帰無仮説に置いて測るハーネス
+状態: 提案
+
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-06 (2)・2026-12-20 (2)。
+C46 で `BRAIN_MODE=curated` の shadow 配線は入ったが、実モデルの測定は未実施。有料 API を走らせる前に、決定論の定数ルール (C24 の `#regroup` 自動発火や固定細窓 replay) を帰無仮説に置き、多軸 (`groupKeys` が複数)・MDE 限界・保持制約がある場面で `CuratedPlanner` のレンズ選択が何を上乗せするかをスタブ `AskFn` / 実モデル共通で採点できるハーネスを用意する。
+
+- user が決めること: 評価対象ストリーム・シナリオ (多軸の合成植え込みか記録済み CI 流か)、成功基準、実モデル課金の有無。決定になったら完了条件を付ける
