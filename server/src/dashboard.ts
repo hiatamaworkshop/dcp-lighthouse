@@ -12,7 +12,7 @@
  *   GET /control/coarse-downsample?factor=N — write $Q[observe:...#coarse].downsample_factor
  *   GET /control/compare?null_model=&history_ms=&history_clean=median|none — write $Q[compare:test_result:v1]
  *   GET /control/forecast?view=&horizons=&recent_windows=&history_ms=&level=&method= — write $Q[forecast:test_result:v1#view]
- *   GET /control/replay?fromTs=&toTs=&window_ms= — manual replay + reference score
+ *   GET /control/replay?fromTs=&toTs=&window_ms=&align=&origin= — manual replay + reference score
  *   GET /forecast?view=coarse|fine[&at=ms] — the view's `$F` rows (virtual, from window summaries)
  *                                            and `scores`: rows already realized, judged against it
  *   GET /status             — current load
@@ -1011,6 +1011,13 @@ export class DashboardServer {
       const toTs = Number(q.get("toTs"));
       const windowRaw = q.get("window_ms");
       const window_ms = windowRaw === null ? 1_000 : Number(windowRaw);
+      // Optional grid (ROADMAP C52): the variogram null refuses a lens off the epoch grid.
+      // Unnamed, they stay off the lens; a bad value is the lens rulebook's to refuse.
+      const lens: QObserveParams = { window_ms };
+      const align = q.get("align");
+      if (align !== null) lens.align = align as QObserveParams["align"];
+      const originRaw = q.get("origin");
+      if (originRaw !== null) lens.origin = Number(originRaw);
       if (!Number.isFinite(fromTs) || !Number.isFinite(toTs) || toTs <= fromTs) {
         jsonHeaders(res, 400);
         res.end(JSON.stringify({ error: "fromTs and toTs must be numbers with toTs > fromTs" }));
@@ -1018,7 +1025,7 @@ export class DashboardServer {
       }
       let pkg: SnapshotPackage;
       try {
-        pkg = this.comparator.compare(this.buffer, { window_ms }, this.registry.getCompare("test_result:v1") ?? {}, { fromTs, toTs });
+        pkg = this.comparator.compare(this.buffer, lens, this.registry.getCompare("test_result:v1") ?? {}, { fromTs, toTs });
       } catch (err) {
         // validateObserveParams (lens.ts) rejects an unusable lens; same
         // rulebook-message-not-restated pattern as /control/coarse-downsample.

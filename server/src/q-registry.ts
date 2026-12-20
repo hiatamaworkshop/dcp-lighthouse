@@ -15,12 +15,15 @@
  *
  * It does NOT ride on FieldMapping (path resolution only) — see MODEL.md §148.
  *
- * Importing lens.ts for its validator introduces no cycle: lens.ts's reference
- * back to this module is `import type` only, which the compiler erases, so the
- * emitted lens.js has no runtime dependency on q-registry.js.
+ * Importing lens.ts, comparison.ts and window-history.ts for their rules
+ * introduces no cycle: their references back to this module are `import type`
+ * only, which the compiler erases, so nothing they load at runtime depends on
+ * q-registry.js.
  */
 
+import { assertComparable } from "./comparison.js";
 import { validateObserveParams } from "./lens.js";
+import { summarizable } from "./window-history.js";
 import type { NullModel } from "./snapshot-curator.js";
 
 // ── Layer + scope ──────────────────────────────────────────────
@@ -331,11 +334,15 @@ export function validateForecastParams(p: QForecastParams): void {
 /**
  * A runtime check on writes to one layer, composed by whoever wires the
  * process (index.ts) — for what the static rulebook cannot know, such as
- * whether this process holds the history a declared null needs. Throws to
- * refuse; runs before the store, like the rulebook, so a refused row leaves
- * no trace.
+ * whether this process holds the history a declared null needs, or whether the
+ * row agrees with what is stored at other scopes (`scope` says where it is
+ * going). Throws to refuse; runs before the store, like the rulebook, so a
+ * refused row leaves no trace.
  */
-export type QWriteGate = (params: QParams) => void;
+export type QWriteGate = (params: QParams, scope: QScope) => void;
+
+/** The layers one view's combination is read from (QRegistry.addCrossLayerGate). */
+const VIEW_LAYERS: readonly QLayer[] = ["observe", "compare", "forecast"];
 
 /** Canonical positional row as it appears in the swap-history stream. */
 export type QRow = ["$Q", string, QParams];
@@ -380,7 +387,7 @@ export class QRegistry {
     if (parsed.layer === "observe") validateObserveParams(params as QObserveParams);
     if (parsed.layer === "compare") validateCompareParams(params as QCompareParams);
     if (parsed.layer === "forecast") validateForecastParams(params as QForecastParams);
-    for (const g of this.gates.get(parsed.layer) ?? []) g(params);
+    for (const g of this.gates.get(parsed.layer) ?? []) g(params, parsed);
     const key = formatScope(parsed);
     this.store.set(key, params);
     this.history.push(["$Q", key, params]);
@@ -400,6 +407,77 @@ export class QRegistry {
       const i = list.indexOf(gate);
       if (i !== -1) list.splice(i, 1);
     };
+  }
+
+  /**
+   * Close the contract between $Q[observe], $Q[compare] and $Q[forecast] at
+   * write time (ROADMAP C52). Each row passes its own rulebook alone; what a
+   * view reads is the three together, and an inconsistent set used to be stored
+   * and fail later, in the tick or in /forecast. With this gate, a write to any
+   * of the three is refused (RangeError) if a view whose effective rows it
+   * changes would then fail assertComparable (with window summaries), or have
+   * a forecast without an observe row a summary can be kept for
+   * (summarizable). Views that inherit a view-less or "*" row are checked like
+   * views with a row of their own, so the order of the writes does not matter.
+   *
+   * A gate like the others: add it before the first row it should guard.
+   * Returns a remove function.
+   */
+  addCrossLayerGate(): () => void {
+    const gate: QWriteGate = (params, scope) => this.checkViews(scope, params);
+    const removes = VIEW_LAYERS.map((layer) => this.addWriteGate(layer, gate));
+    return () => {
+      for (const remove of removes) remove();
+    };
+  }
+
+  /** The cross-layer check of one not-yet-stored row (addCrossLayerGate). */
+  private checkViews(written: QScope, params: QParams): void {
+    const writtenKey = formatScope(written);
+    const scopes = [...new Set([...this.store.keys(), writtenKey])]
+      .map(parseScope)
+      .filter((s) => VIEW_LAYERS.includes(s.layer));
+    const targets = new Set(written.target === "*" ? scopes.map((s) => s.target) : [written.target]);
+
+    for (const target of targets) {
+      const views = new Set(scopes.filter((s) => s.target === target).map((s) => s.view));
+      views.add(undefined);
+      for (const view of views) {
+        // The row the view would read once this write lands, resolved like getObserve.
+        const effective = (layer: QLayer): { key: string; params: QParams } | undefined => {
+          const candidates = view ? [`${layer}:${target}#${view}`] : [];
+          candidates.push(`${layer}:${target}`, `${layer}:*`);
+          for (const key of candidates) {
+            const p = key === writtenKey ? params : this.store.get(key);
+            if (p) return { key, params: p };
+          }
+          return undefined;
+        };
+        if (effective(written.layer)?.key !== writtenKey) continue; // this view reads what it read before
+
+        const name = `${target}${view !== undefined ? `#${view}` : ""}`;
+        const lens = effective("observe")?.params as QObserveParams | undefined;
+        const compare = effective("compare")?.params as QCompareParams | undefined;
+        const forecast = effective("forecast")?.params as QForecastParams | undefined;
+        if (lens === undefined) {
+          // A view-less or "*" slot with something more specific under it is only the
+          // fallback those inherit, not a view of its own: they are checked themselves.
+          const fallbackOnly =
+            view === undefined && (target === "*" ? targets.size > 1 : views.size > 1);
+          if (forecast !== undefined && !fallbackOnly) {
+            throw new RangeError(`$Q write "${writtenKey}": view "${name}" would have a forecast and no $Q[observe] row`);
+          }
+          continue;
+        }
+        try {
+          if (compare !== undefined) assertComparable(lens, compare, true);
+          if (forecast !== undefined) summarizable(lens);
+        } catch (err) {
+          if (!(err instanceof RangeError)) throw err;
+          throw new RangeError(`$Q write "${writtenKey}" does not fit view "${name}": ${err.message}`);
+        }
+      }
+    }
   }
 
   /** Register a listener fired after every set(). Returns an unregister function. */

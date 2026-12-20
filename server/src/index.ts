@@ -48,6 +48,9 @@ import type { TestEvent } from "./mock-stream-generator.js";
 // ── $Q bootstrap ─────────────────────────────────────────────────────────────
 
 const registry = new QRegistry();
+// $Q[observe] / [compare] / [forecast] must agree per view at write time (ROADMAP C52).
+// Added before the first row, so the rows declared below are checked too.
+registry.addCrossLayerGate();
 
 /**
  * The constants this process is wired with (stream-profile.ts, ROADMAP C19). Unset =

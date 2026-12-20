@@ -4,12 +4,17 @@
 
 ## 予定
 
-- [ ] C52
 - [ ] C53
 - [ ] C54
 
 ## 閉じた項目
 
+- [x] C52 `$Q` の層をまたぐ書込契約（`observe`・`compare`・`forecast`）を閉じ、手動 replay の格子指定を通す (2026-12-20, user の言葉で閉じた。レビューは無し。完了条件 4 件を確認。npm test 886 件成功。記録は ROADMAP_BRIEF の 2026-12-20（2）の節)
+  - 層間の検査は `QRegistry.addCrossLayerGate()` (`QWriteGate` の 1 つ、`(params, scope)`) で、`index.ts` が最初の行を書く前に組み込む。組み込まない素の `QRegistry` は従来どおり
+  - `#view` なし・`*` の行は継承するビューの側で検査し、下により具体的な行があって有効な `observe` が無いフォールバック位置は、それ自体をビューとして数えない
+  - `/control/replay` は任意の `align`・`origin` を受け、不正な値は lens の規則で 400。未指定時の出力は変わらない
+  - 確認: 追加 11 件 (`q-registry.test.ts` 6 件・`dashboard.test.ts` 5 件)。`HEAD` のビルドと作業ツリーのビルドを並べ、`mock`・`test-stream` の起動直後の `$Q` 行、`mock` RC の replay (拒否 0 件)、固定入力の `/control/replay` のバイト列 (`generatedAt` を除く) が一致
+  - took the default without an answer: (1) lensGate (refuseUnrunnableLens) does not know the forecast#fine constraint — not filed
 - [x] C50 自前の `ingest` の蓄積を初めて読む（C36・C39・C41 の振る舞いと盲目の割合） (2026-12-18, user の言葉で閉じた。レビューは無し。完了条件 6 件を確認。記録は ROADMAP_BRIEF の 2026-12-18 の節)
   - 27 ビルド。働いているのは持続の名乗りだけ: C39 は参照 30 窓の事象あり窓が最大 6（要 8）で全期間盲目、C41 は有効化後の replay 1 窓・採点 0、C36 は次の名乗りが `short` を抜ける。C44 の偽物を除くと名乗り 0
 - [x] C47 `$F` の予測区間から楽観・基準・悲観を作り、事前の名乗りを記録済み Wikimedia の植え込みで測る（F3 のハーネス） (2026-12-06、user の言葉で閉じた。K2 成立・K1 と K3 不成立で本番の項目は起票しない。記録は ROADMAP_BRIEF の 2026-12-05（5）・2026-12-06 の節)
@@ -228,20 +233,6 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C52. `$Q` の層をまたぐ書込契約 (`observe`・`compare`・`forecast`) を閉じ、手動 replay の格子指定を通す
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (2)。
-`QWriteGate` (`q-registry.ts`) は `(params)` しか受け取らず書込先の `QScope` を知らないため、`observe`・`compare`・`forecast` をまたぐ不変条件 (`assertComparable`・`summarizable`・対応する `observe` の有無) が `registry.set` 時に閉じず、不整合な組が swap history に残ったまま後段の tick や `/forecast` で `RangeError` になる。また `/control/replay` (`dashboard.ts`) は `{ window_ms }` 固定 (`align` 省略 = `"first_event"`) のため、`/control/compare` を `null_model=variogram` に切り替えると 400 で手動 replay が動かなくなる。
-
-- `QWriteGate` に第 2 引数 `scope: QScope` を渡し、`observe`・`compare`・`forecast` のどの順で書かれても、その書込で有効な組が変わるビュー (`#view` なしのフォールバック行を継承する `#coarse`・`#fine` 等を含む) の整合を書込時に検査する
-- `/control/replay` は未指定時の既定出力をバイト同一に保ったまま、任意の `align` (および `origin`) クエリ引数をレンズへ通す
-
-#### 完了条件
-- [ ] `QWriteGate` が `(params, scope)` を受け取り、`observe`・`compare`・`forecast` のどの順で `registry.set` しても、影響するビューの `assertComparable(..., true)` または `summarizable` 違反 (および有効な `observe` 行が無いビューへの `forecast` 書込) を `RangeError` で拒否し、`registry.rows()` に残らない
-- [ ] `#view` なしのフォールバック行 (`compare:test_result:v1` 等) への書込でも、それを継承するビュー (`#coarse`・`#fine` 等) の有効な `observe` 行との整合が検査され、`/control/compare`・`/control/forecast`・`/control/coarse-downsample` の不整合な書込が HTTP 400 で返る試験がある
-- [ ] `/control/replay` が任意の `align` (および `origin`) クエリ引数を受け取り、`null_model=variogram` 下で `align=epoch` の手動 replay が HTTP 200 で採点される試験があり、`align` 未指定時の既定出力は従来とバイト同一である
-- [ ] 既定の構成 (`mock`・`test-stream`) の起動と出力が不変で、`npm test` が通る
 
 ### C53. `CuratedPlanner` のプロンプトと文脈を本番の `lensGate` の契約に揃える
 

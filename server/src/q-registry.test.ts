@@ -335,3 +335,99 @@ describe("QRegistry — forecast layer (2026-10-22 (8))", () => {
     assert.equal(reg.rows().length, 1);
   });
 });
+
+describe("QRegistry — cross-layer write contract (ROADMAP C52)", () => {
+  const S = "test_result:v1";
+  const epoch = { window_ms: 1_000, align: "epoch" as const };
+  const offGrid = { window_ms: 1_000 };
+  const decayed = { window_ms: 1_000, align: "epoch" as const, decay: "step(cutoff=now-60s)" };
+  const vario = { null_model: "variogram" as const, history_ms: 600_000 };
+  const forecast = { recent_windows: 6, horizons: [1], history_ms: 300_000 };
+  const gated = (): QRegistry => {
+    const reg = new QRegistry();
+    reg.addCrossLayerGate();
+    return reg;
+  };
+  /** The write is refused and leaves neither a row nor a history entry. */
+  const refused = (reg: QRegistry, scope: string, params: object, message: RegExp): void => {
+    const before = reg.rows();
+    assert.throws(() => reg.set(scope, params), (err: unknown) => err instanceof RangeError && message.test(err.message), scope);
+    assert.deepEqual(reg.rows(), before, `${scope} must leave no trace`);
+  };
+
+  it("refuses a variogram compare and an off-grid observe in either order", () => {
+    const a = gated();
+    a.set(`observe:${S}#coarse`, offGrid);
+    refused(a, `compare:${S}#coarse`, vario, /view "test_result:v1#coarse".*align:"epoch"/);
+    assert.equal(a.getCompare(S, "coarse"), undefined);
+
+    const b = gated();
+    b.set(`compare:${S}#coarse`, vario);
+    refused(b, `observe:${S}#coarse`, offGrid, /align:"epoch"/);
+    assert.equal(b.getObserve(S, "coarse"), undefined);
+    b.set(`observe:${S}#coarse`, epoch);
+  });
+
+  it("asks for a summarizable lens where history is read, and only there", () => {
+    const reg = gated();
+    reg.set(`observe:${S}#fine`, decayed);
+    refused(reg, `compare:${S}#fine`, vario, /decayed/);
+    reg.set(`compare:${S}#fine`, { null_model: "variogram" }); // no history_ms: the grid is all it needs
+    reg.set(`compare:${S}#fine`, { null_model: "independent" });
+    refused(reg, `forecast:${S}#fine`, forecast, /decayed/);
+  });
+
+  it("refuses a forecast for a view with no observe row, and an observe that would strand one", () => {
+    const reg = gated();
+    refused(reg, `forecast:${S}#coarse`, forecast, /no \$Q\[observe\] row/);
+    refused(reg, `forecast:${S}`, forecast, /no \$Q\[observe\] row/);
+    refused(reg, "forecast:*", forecast, /no \$Q\[observe\] row/);
+    reg.set(`observe:${S}#coarse`, epoch);
+    reg.set(`forecast:${S}#coarse`, forecast);
+    refused(reg, `observe:${S}#coarse`, offGrid, /absolute grid/);
+    refused(reg, `observe:${S}#coarse`, { ...epoch, agg_func: "median" }, /mean summaries/);
+    assert.deepEqual(reg.getObserve(S, "coarse"), epoch);
+  });
+
+  it("judges a view-less row against every view that inherits it", () => {
+    const reg = gated();
+    reg.set(`observe:${S}#coarse`, epoch);
+    reg.set(`observe:${S}#fine`, offGrid);
+    refused(reg, `compare:${S}`, vario, /view "test_result:v1#fine"/);
+    refused(reg, "compare:*", vario, /view "test_result:v1#fine"/);
+    // With its own compare row, #fine no longer reads the fallback.
+    reg.set(`compare:${S}#fine`, { null_model: "independent" });
+    reg.set(`compare:${S}`, vario);
+    // …and the other way round: the fallback observe row is what a view without one reads.
+    refused(reg, `observe:${S}`, offGrid, /view "test_result:v1"/);
+    reg.set(`compare:${S}#regroup`, vario);
+    refused(reg, "observe:*", offGrid, /view "test_result:v1(#regroup)?"/);
+  });
+
+  it("accepts a fallback forecast when the views inheriting it can all keep it", () => {
+    const reg = gated();
+    reg.set(`observe:${S}#coarse`, epoch);
+    reg.set(`observe:${S}#fine`, epoch);
+    reg.set(`forecast:${S}`, forecast);
+    refused(reg, `observe:${S}#fine`, decayed, /view "test_result:v1#fine".*decayed/);
+    // A view named by a compare row alone inherits the forecast and has no observe row.
+    refused(reg, `compare:${S}#regroup`, { null_model: "independent" }, /view "test_result:v1#regroup".*no \$Q\[observe\]/);
+  });
+
+  it("is a gate: absent unless added, removable, and told where the row is going", () => {
+    const bare = new QRegistry();
+    bare.set(`observe:${S}#coarse`, offGrid);
+    bare.set(`compare:${S}#coarse`, vario);
+    bare.set(`forecast:${S}#coarse`, forecast);
+    assert.equal(bare.rows().length, 3);
+
+    const reg = new QRegistry();
+    const seen: string[] = [];
+    reg.addWriteGate("observe", (_p, scope) => { seen.push(formatScope(scope)); });
+    const remove = reg.addCrossLayerGate();
+    reg.set(`observe:${S}#coarse`, offGrid);
+    assert.deepEqual(seen, [`observe:${S}#coarse`]);
+    remove();
+    reg.set(`compare:${S}#coarse`, vario);
+  });
+});

@@ -25,6 +25,8 @@ import { RetentionBuffer } from "./retention-buffer.js";
 import { SnapshotCurator } from "./snapshot-curator.js";
 import { Comparator } from "./comparison.js";
 import { applyLens, type LensEvent } from "./lens.js";
+import { WindowHistory } from "./window-history.js";
+import { Forecaster } from "./forecast.js";
 
 const WINDOW_MS = 10_000;
 const RATE = 50; // events/sec — index.ts's generator rate
@@ -771,5 +773,135 @@ test("/events/decisions: a subscriber that connects after a replay gets the last
     assert.equal("allPassNull" in msg, false, "unset C41: the message is as before");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+// ── Cross-layer $Q writes and the manual replay's grid (ROADMAP C52) ─────────
+
+/** A server as index.ts wires it for this: the cross-layer gate, window summaries, a forecaster. */
+async function startGatedServer(): Promise<{
+  base: string;
+  close: () => Promise<void>;
+  registry: QRegistry;
+  buf: RetentionBuffer<{ ts: number; value: number }>;
+  comparator: Comparator;
+}> {
+  const buf = new RetentionBuffer<{ ts: number; value: number }>((raw) => raw, { retentionWindowMs: 600_000 });
+  // One minute at 20 events/s, value 0 one time in seven.
+  for (let i = 0; i < 1_200; i++) buf.observe({ ts: i * 50, value: i % 7 === 0 ? 0 : 1 }, "s");
+  const registry = new QRegistry();
+  registry.addCrossLayerGate();
+  const history = new WindowHistory(buf, { maxHistoryMs: 3_600_000 });
+  const comparator = new Comparator({ spikeZThreshold: 2.0, includeBaseline: true }, history);
+  const server = new DashboardServer(
+    { getCurrentLoad: () => ({}) } as never,
+    null as never,
+    { reset: () => {} } as never,
+    registry,
+    comparator,
+    new ObservationOverlay(registry),
+    buf,
+    undefined,
+    new Forecaster(history),
+  ).start({ port: 0 });
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const addr = server.address();
+  return {
+    base: `http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port : 0}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    registry,
+    buf,
+    comparator,
+  };
+}
+
+/** GET `path`, expect a 400 whose message matches, and no row stored. */
+async function expectRefused(base: string, registry: QRegistry, path: string, message: RegExp): Promise<void> {
+  const before = registry.rows();
+  const res = await fetch(`${base}${path}`);
+  assert.equal(res.status, 400, path);
+  assert.match((await res.json()).error, message, path);
+  assert.deepEqual(registry.rows(), before, `${path} must leave no row`);
+}
+
+test("/control/compare: a fallback row that a view inheriting it cannot run is a 400", async () => {
+  const { base, close, registry } = await startGatedServer();
+  try {
+    registry.set("observe:test_result:v1#coarse", { window_ms: 10_000, align: "epoch" });
+    registry.set("observe:test_result:v1#fine", { window_ms: 1_000 });
+    await expectRefused(base, registry, "/control/compare?null_model=variogram&history_ms=30000", /view "test_result:v1#fine".*align:"epoch"/);
+    registry.set("observe:test_result:v1#fine", { window_ms: 1_000, align: "epoch" });
+    assert.equal((await fetch(`${base}/control/compare?null_model=variogram&history_ms=30000`)).status, 200);
+  } finally {
+    await close();
+  }
+});
+
+test("/control/forecast: a view with no observe row, or one no summary can be kept for, is a 400", async () => {
+  const { base, close, registry } = await startGatedServer();
+  try {
+    const row = "recent_windows=6&horizons=1&history_ms=30000";
+    await expectRefused(base, registry, `/control/forecast?view=coarse&${row}`, /no \$Q\[observe\] row/);
+    registry.set("observe:test_result:v1#coarse", { window_ms: 1_000, align: "epoch", decay: "step(cutoff=now-60s)" });
+    await expectRefused(base, registry, `/control/forecast?view=coarse&${row}`, /decayed/);
+    registry.set("observe:test_result:v1#coarse", { window_ms: 1_000, align: "epoch" });
+    assert.equal((await fetch(`${base}/control/forecast?view=coarse&${row}`)).status, 200);
+  } finally {
+    await close();
+  }
+});
+
+test("/control/coarse-downsample: a row that would put the view off the variogram grid is a 400", async () => {
+  const { base, close, registry } = await startGatedServer();
+  try {
+    // No observe row yet, so the variogram compare alone is accepted; the write below
+    // would create #coarse's lens with no grid declared.
+    registry.set("compare:test_result:v1", { null_model: "variogram", history_ms: 30_000 });
+    await expectRefused(base, registry, "/control/coarse-downsample?factor=3", /view "test_result:v1#coarse".*align:"epoch"/);
+  } finally {
+    await close();
+  }
+});
+
+test("/control/replay: align and origin put the manual replay on the grid the variogram null needs", async () => {
+  const { base, close, registry } = await startGatedServer();
+  try {
+    registry.set("compare:test_result:v1", { null_model: "variogram", history_ms: 30_000 });
+    const span = "fromTs=40000&toTs=49999&window_ms=1000";
+    const bare = await fetch(`${base}/control/replay?${span}`);
+    assert.equal(bare.status, 400, "no align = first_event, which this null refuses");
+    assert.match((await bare.json()).error, /align:"epoch"/);
+
+    for (const grid of ["align=epoch", "origin=0", "align=epoch&origin=500"]) {
+      const res = await fetch(`${base}/control/replay?${span}&${grid}`);
+      assert.equal(res.status, 200, grid);
+      const pkg = await res.json();
+      assert.equal(pkg.comparison.nullModel, "variogram", grid);
+      assert.equal(pkg.referenceUsable, true, grid);
+      assert.ok(pkg.comparison.history.windowCount > 0, grid);
+      assert.ok(pkg.tiles.length > 0, `${grid}: scored`);
+    }
+
+    for (const bad of ["align=sideways", "align=epoch&origin=abc"]) {
+      assert.equal((await fetch(`${base}/control/replay?${span}&${bad}`)).status, 400, bad);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("/control/replay without align or origin answers what a { window_ms } lens answers", async () => {
+  const { base, close, registry, buf, comparator } = await startGatedServer();
+  try {
+    registry.set("compare:test_result:v1", { reference: "preceding", null_model: "independent" });
+    // fromTs off the whole second: the default grid (first_event) and the epoch grid differ.
+    const res = await fetch(`${base}/control/replay?fromTs=40250&toTs=49999&window_ms=1000`);
+    assert.equal(res.status, 200);
+    const expected = comparator.compare(buf, { window_ms: 1_000 }, registry.getCompare("test_result:v1") ?? {}, { fromTs: 40_250, toTs: 49_999 });
+    const body = await res.text();
+    const { generatedAt } = JSON.parse(body);
+    assert.equal(body, JSON.stringify({ ...expected, generatedAt }));
+  } finally {
+    await close();
   }
 });
