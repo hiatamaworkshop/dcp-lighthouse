@@ -7911,3 +7911,8 @@ Anthropic が公開した研究プレビュー言語 **Rattle** (`anthropics/rat
 
 - C52 で挙がった関所の乖離は (3) の案 ① で閉じ、`lensConstraintsOf` は `curated-brain.ts` を触らずに追随した (レビューの見立てどおり)
 - 留意点「gate は審議ごとに最大 4 回試し呼びされるので純粋な検査であること」を、`lensConstraintsOf` と `QWriteGate` の注記に書いた (`check()` も書かれない行で書込関所を走らせる)。現在の関所 (`index.ts` の compare・forecast の 2 つと層間の関所) は throw だけで副作用なし。拒否の計数は関所の外 (`ClaudeBrain` の `gateRejected`)
+
+## 2026-12-20 (5) — C54 レビュー: 合格・指摘なし
+
+- 3 条件すべて達成。リポジトリのトップから列挙・パス順なので実行場所によらず同じハッシュ、1 MiB 超は size + mtime、長さつきの区切りでファイル境界の衝突なし、未追跡 0 件なら従来の追跡差分だけのハッシュと一致、`lstatSync` で壊れた symlink・入れ子リポジトリでも落ちない、失敗は `undefined`
+- 台帳の「took the default」(常設の未追跡 `.claude/settings.local.json.bak`) は、中身が変わらない限り毎回同じ `HEAD+dirty.<hash>` になり、`PersistenceDetector` の同一 commit での flaky 抑止はそのまま効く。対応不要
