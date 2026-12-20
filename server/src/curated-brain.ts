@@ -53,6 +53,39 @@ export function flaggedRegions(pkg: SnapshotPackage): string[] {
   return keys;
 }
 
+/** What the replay target refuses of an otherwise legal lens (ROADMAP C53). */
+export interface LensConstraints {
+  /** align must be "epoch": a lens without it is refused. */
+  epochAlign: boolean;
+  /** decay may be set. */
+  decay: boolean;
+  /** agg_func may be something other than the mean. */
+  quantiles: boolean;
+}
+
+/**
+ * The constraints a lens gate (index.ts: refuseUnrunnableLens) imposes, read by asking the gate
+ * itself about one lens per restriction rather than restating its conditions here: the prompt
+ * cannot then disagree with what the answer is judged by. A gate refuses with a RangeError;
+ * anything else it throws is a defect and is passed on.
+ */
+export function lensConstraintsOf(gate: (lens: QObserveParams) => void): LensConstraints {
+  const passes = (extra: QObserveParams): boolean => {
+    try {
+      gate({ window_ms: 1_000, align: "epoch", ...extra });
+      return true;
+    } catch (err) {
+      if (err instanceof RangeError) return false;
+      throw err;
+    }
+  };
+  return {
+    epochAlign: !passes({ align: "first_event" }),
+    decay: passes({ decay: "step(cutoff=now-60s)" }),
+    quantiles: passes({ agg_func: "median" }) && passes({ agg_func: "percentile", agg_percentile: 95 }),
+  };
+}
+
 /** Everything the curated prompt is allowed to say. Built by `curatedContext` from a package. */
 export interface CuratedContext {
   /** The lens that produced the flagged view. */
@@ -68,6 +101,8 @@ export interface CuratedContext {
   /** One-window minimum detectable shift of the current lens, per scoring unit (value units). */
   mde: Array<{ group?: string; down: number | null; up: number | null; typicalCount: number }>;
   reference: { usable: boolean; coverage?: number; unscoredGroups: string[] };
+  /** The replay target's restrictions; absent = none are stated. */
+  constraints?: LensConstraints;
 }
 
 export interface CuratedEnvironment {
@@ -75,6 +110,8 @@ export interface CuratedEnvironment {
   lens: () => QObserveParams;
   retention: () => { freshMs: number; referenceMs?: number };
   groupKeys: readonly string[];
+  /** The replay target's restrictions, read at each ask: the rows behind them can be rewritten. */
+  lensConstraints?: () => LensConstraints;
 }
 
 /** Reads a package down to what the prompt may carry. Null when the package names no span. */
@@ -97,10 +134,36 @@ export function curatedContext(pkg: SnapshotPackage, env: CuratedEnvironment): C
       ...(pkg.referenceCoverage !== undefined ? { coverage: pkg.referenceCoverage } : {}),
       unscoredGroups: [...(pkg.unscoredGroups ?? [])],
     },
+    ...(env.lensConstraints !== undefined ? { constraints: env.lensConstraints() } : {}),
   };
 }
 
-const CURATED_PREAMBLE = `You choose how an observation pipeline re-observes data it has already kept.
+/** The instructions, listing only the lens fields the replay target would accept. */
+function preamble(limits: LensConstraints | undefined): string {
+  const align = limits?.epochAlign === true
+    ? `"epoch" (window grid fixed in absolute time). Set it in every lens: a lens without it is refused here`
+    : `"epoch" (window grid fixed in absolute time) or "first_event" (grid starts at the first event; what an omitted align means)`;
+  const fields = [
+    `window_ms          positive ms per window (narrower separates short events; wider pools more events per window)`,
+    `group_by           array of key names; one scored series per value instead of one pooled series`,
+    `downsample_factor  positive integer; merge N consecutive windows into one`,
+    `align              ${align}`,
+    ...(limits?.decay === false
+      ? []
+      : [
+          `decay              "step(cutoff=now-60s)" or "exp(tau=300s)"`,
+          `decay_anchor       "segment_end" or "now"`,
+        ]),
+  ];
+  const unavailable = [
+    ...(limits?.decay === false ? ["decay", "decay_anchor"] : []),
+    ...(limits?.quantiles === false ? ["agg_func (only the mean is available)"] : []),
+  ];
+  const refused = unavailable.length > 0
+    ? `\nDo not set these, a lens that does is refused here: ${unavailable.join(", ")}.`
+    : "";
+
+  return `You choose how an observation pipeline re-observes data it has already kept.
 The stream is automated test results; each event is pass=1 or fail=0, so a window's value is a pass rate.
 
 A calibrated detector has already decided that the span below deserves a second look. You are not
@@ -108,14 +171,11 @@ asked whether it does, nor what is wrong. You are asked which LENS to re-observe
 Re-observing is cheap and reversible: the retained raw events are read again, nothing is changed.
 
 Lens ($Q[observe]) fields you may set:
-  window_ms          positive ms per window (narrower separates short events; wider pools more events per window)
-  group_by           array of key names; one scored series per value instead of one pooled series
-  downsample_factor  positive integer; merge N consecutive windows into one
-  decay              "step(cutoff=now-60s)" or "exp(tau=300s)"
-  decay_anchor       "segment_end" or "now"
+${fields.map((f) => `  ${f}`).join("\n")}${refused}
 
 Answer with decisions of type "replayRequest" (requires "lens") or a single "noAction".
 Each decision gives the reason that names what in the context below drove the lens.`;
+}
 
 function fmtMs(ms: number): string {
   if (ms % 3_600_000 === 0) return `${ms / 3_600_000} h`;
@@ -147,7 +207,7 @@ export function renderCuratedPrompt(ctx: CuratedContext): string {
     ? `last ${fmtMs(ctx.retention.freshMs)} at full resolution, then a thinned zone to ${fmtMs(ctx.retention.referenceMs)}`
     : `last ${fmtMs(ctx.retention.freshMs)} at full resolution`;
 
-  return `${CURATED_PREAMBLE}
+  return `${preamble(ctx.constraints)}
 
 === Context ===
 Current lens: ${JSON.stringify(ctx.lens)} (effective window ${fmtMs(ctx.windowMs)})

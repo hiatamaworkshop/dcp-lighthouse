@@ -15,8 +15,11 @@ import {
   CuratedPlanner,
   curatedContext,
   curatorFlagged,
+  lensConstraintsOf,
   renderCuratedPrompt,
 } from "./curated-brain.js";
+import { assertComparable } from "./comparison.js";
+import type { QCompareParams, QObserveParams } from "./q-registry.js";
 import type { CuratedEnvironment } from "./curated-brain.js";
 import { validateObserveParams } from "./lens.js";
 import type { SnapshotPackage } from "./snapshot-curator.js";
@@ -99,10 +102,91 @@ describe("renderCuratedPrompt", () => {
   });
 
   test("carries no verdict: no tile, z, sigma, shape or magnitude (the §12 transcription trap)", () => {
-    for (const leak of ["SECRET-VERDICT", "7.77", "0.4242", "0.031", "4.2"]) {
-      assert.ok(!prompt.includes(leak), `prompt leaks ${leak}`);
-    }
-    assert.doesNotMatch(prompt, /tile|σ|sigma|\bz\b|stdDev|\bdip\b|spike|step_|baseline|anomal|regress/i);
+    assertNoVerdict(prompt);
+  });
+
+  test("with no constraints stated, offers both grids and decay", () => {
+    assert.match(prompt, /align +"epoch" .* or "first_event"/);
+    assert.match(prompt, /decay +"step\(cutoff=now-60s\)" or "exp\(tau=300s\)"/);
+    assert.doesNotMatch(prompt, /Do not set these/);
+  });
+});
+
+function assertNoVerdict(prompt: string): void {
+  for (const leak of ["SECRET-VERDICT", "7.77", "0.4242", "0.031", "4.2"]) {
+    assert.ok(!prompt.includes(leak), `prompt leaks ${leak}`);
+  }
+  assert.doesNotMatch(prompt, /tile|σ|sigma|\bz\b|stdDev|\bdip\b|spike|step_|baseline|anomal|regress/i);
+}
+
+// ── The replay target's constraints (ROADMAP C53) ──────────────────────────
+
+/** A gate as index.ts builds one: the static rulebook, the comparison's, then what thinning refuses. */
+function gateFor(decl: QCompareParams, thinned = false): (lens: QObserveParams) => void {
+  return (lens) => {
+    validateObserveParams(lens);
+    assertComparable(lens, decl, true);
+    if (thinned && lens.agg_func !== undefined && lens.agg_func !== "mean") throw new RangeError("thinned");
+  };
+}
+
+const VARIOGRAM: QCompareParams = { null_model: "variogram", history_ms: 3_600_000 };
+
+describe("lensConstraintsOf", () => {
+  test("reads each restriction from the gate it is given", () => {
+    const free = { epochAlign: false, decay: true, quantiles: true };
+    assert.deepEqual(lensConstraintsOf(gateFor({ null_model: "independent" })), free);
+    assert.deepEqual(lensConstraintsOf(gateFor({ null_model: "independent" }, true)), { ...free, quantiles: false });
+    assert.deepEqual(lensConstraintsOf(gateFor({ null_model: "variogram" })), { ...free, epochAlign: true });
+    assert.deepEqual(lensConstraintsOf(gateFor(VARIOGRAM)), { epochAlign: true, decay: false, quantiles: false });
+  });
+
+  test("passes on anything that is not a refusal", () => {
+    assert.throws(() => lensConstraintsOf(() => { throw new TypeError("broken gate"); }), TypeError);
+  });
+});
+
+describe("renderCuratedPrompt under the replay target's constraints", () => {
+  const promptUnder = (gate: (lens: QObserveParams) => void): string =>
+    renderCuratedPrompt(curatedContext(pkg({ flagged: true }), { ...ENV, lensConstraints: () => lensConstraintsOf(gate) })!);
+
+  test("under the variogram null with history, offers only the epoch grid and no decay", () => {
+    const prompt = promptUnder(gateFor(VARIOGRAM, true));
+    assert.match(prompt, /align +"epoch" .*Set it in every lens/);
+    assert.doesNotMatch(prompt, /first_event/);
+    assert.doesNotMatch(prompt, /step\(cutoff|exp\(tau|"segment_end"/);
+    assert.match(prompt, /Do not set these, a lens that does is refused here: decay, decay_anchor, agg_func \(only the mean is available\)\./);
+    assertNoVerdict(prompt);
+  });
+
+  test("thinning alone leaves the grid and decay open", () => {
+    const prompt = promptUnder(gateFor({ null_model: "independent" }, true));
+    assert.match(prompt, /or "first_event"/);
+    assert.match(prompt, /exp\(tau=300s\)/);
+    assert.match(prompt, /refused here: agg_func \(only the mean is available\)\./);
+    assertNoVerdict(prompt);
+  });
+
+  test("the planner asks the gate again at every ask", async () => {
+    let decl: QCompareParams = { null_model: "independent" };
+    let current = pkg({ flagged: true });
+    const prompts: string[] = [];
+    const planner = new CuratedPlanner({
+      ...ENV,
+      lensConstraints: () => lensConstraintsOf(gateFor(decl)),
+      packageAt: () => current,
+    });
+    const brain = new ClaudeBrain({
+      askFn: async (p) => { prompts.push(p); return '{"decisions":[{"type":"noAction","reason":"fine"}]}'; },
+      minIntervalMs: 0,
+      planner,
+    });
+    brain.observe(snap(1000)); await settle();
+    decl = VARIOGRAM;
+    current = pkg({ flagged: true, at: 160_000, span: { start: 120_000, end: 180_000 } });
+    brain.observe(snap(2000)); await settle();
+    assert.match(prompts[0]!, /or "first_event"/);
+    assert.doesNotMatch(prompts[1]!, /first_event/);
   });
 });
 

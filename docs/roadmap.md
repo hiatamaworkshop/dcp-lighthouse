@@ -4,11 +4,15 @@
 
 ## 予定
 
-- [ ] C53
 - [ ] C54
 
 ## 閉じた項目
 
+- [x] C53 `CuratedPlanner` のプロンプトと文脈を本番の `lensGate` の契約に揃える (2026-12-20, user の言葉で閉じた。レビューは無し。完了条件 3 件を確認。npm test 892 件成功。記録は ROADMAP_BRIEF の 2026-12-20（2）の節)
+  - `curated-brain.ts` の `lensConstraintsOf(gate)` が、本番の `refuseUnrunnableLens` に試し用のレンズを通して `epochAlign`・`decay`・`quantiles` の 3 制約を読む（条件は写していない）。`BRAIN_MODE=curated` は審議のたびに読み直す
+  - プロンプトは `align` を常に案内し、通らないフィールドは名指しで「設定しない」と書く
+  - 確認: 追加 6 件（`curated-brain.test.ts`）。スタブ API の `BRAIN_MODE=curated` で起動し、`variogram` に切り替えると `align: "epoch"` 必須・`decay` と `agg_func` 不可になり、提案の拒否は 0 件。実モデルでは測っていない
+  - took the default without an answer: (1) the C52 gap (first_event offered under the independent null in mock while registry.set refuses it for #fine) — not filed
 - [x] C52 `$Q` の層をまたぐ書込契約（`observe`・`compare`・`forecast`）を閉じ、手動 replay の格子指定を通す (2026-12-20, user の言葉で閉じた。レビューは無し。完了条件 4 件を確認。npm test 886 件成功。記録は ROADMAP_BRIEF の 2026-12-20（2）の節)
   - 層間の検査は `QRegistry.addCrossLayerGate()` (`QWriteGate` の 1 つ、`(params, scope)`) で、`index.ts` が最初の行を書く前に組み込む。組み込まない素の `QRegistry` は従来どおり
   - `#view` なし・`*` の行は継承するビューの側で検査し、下により具体的な行があって有効な `observe` が無いフォールバック位置は、それ自体をビューとして数えない
@@ -233,19 +237,6 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
-
-### C53. `CuratedPlanner` のプロンプトと文脈を本番の `lensGate` の契約に揃える
-
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (2)。
-`curated-brain.ts` の `CURATED_PREAMBLE` は設定可能なフィールドに `align` を載せておらず (省略時は `"first_event"` に解決)、かつ `decay` を無条件に案内しているため、リプレイ先の `compare` が `null_model: "variogram"` (要約履歴つき) になったり疎化つきの保持構成と組み合わさると、プロンプトに忠実な提案ほど `index.ts` の `refuseUnrunnableLens` で `gateRejected` になる。
-
-- `CuratedEnvironment` / `CuratedContext` にリプレイ先のレンズ制約 (`align: "epoch"` が必須か・`decay` が許されるか等、`compare` と保持構成から決まる条件) を任意フィールドとして持たせ、`index.ts` の `BRAIN_MODE=curated` 配線から渡す (省略時は既存の単体試験と後方互換)
-- `renderCuratedPrompt` が `align` と現在の制約を明示し、通らないフィールドを有効な選択肢として案内しないようにする。判定結果の秘匿不変条件 (`tile`・`sigma`・`z`・形の名前などを漏らさない) はそのまま維持する
-
-#### 完了条件
-- [ ] `CuratedEnvironment` / `CuratedContext` がリプレイ先のレンズ制約を受け取れ、`index.ts` の `BRAIN_MODE=curated` が本番の `refuseUnrunnableLens` (`compare` 行と保持の疎化) と一致する制約を渡している
-- [ ] `renderCuratedPrompt` が `align` と有効なレンズ制約を案内し、`null_model: "variogram"` (要約履歴つき) の制約下で `decay` や `first_event` を有効な提案として案内しない試験がある
-- [ ] `curated-brain.test.ts` の判定秘匿試験 (禁止語・数値漏れなし) をすべて満たし、`BRAIN_MODE=rule` / `claude` の挙動・出力が不変で、`npm test` が通る
 
 ### C54. 送り手 `lighthouse-test.mjs` の dirty commit ハッシュに未追跡ファイルを含める
 

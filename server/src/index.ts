@@ -39,7 +39,7 @@ import { RuleBrain } from "./rule-brain.js";
 import { BRAIN_ANSWER_SCHEMA, ClaudeBrain } from "./claude-brain.js";
 import { ShadowBrain } from "./shadow-brain.js";
 import { BrainLog, parseBrainLogPath } from "./brain-log.js";
-import { CURATED_ANSWER_SCHEMA, CuratedPlanner } from "./curated-brain.js";
+import { CURATED_ANSWER_SCHEMA, CuratedPlanner, lensConstraintsOf } from "./curated-brain.js";
 import { makeAnthropicAsk } from "./anthropic-ask.js";
 import { DashboardServer, isReroutedAgentBacked, LIVE_REFERENCE_WINDOW_COUNT } from "./dashboard.js";
 import type { ResettableBrain } from "./brain-adapter.js";
@@ -411,6 +411,8 @@ if (BRAIN_MODE === "curated") {
     },
     // The keys testEventExtractor puts on every event.
     groupKeys: ["agentId", "domain"],
+    // What the gate below would refuse, asked of that gate (ROADMAP C53).
+    lensConstraints: () => lensConstraintsOf(refuseUnrunnableLens),
   });
 }
 
