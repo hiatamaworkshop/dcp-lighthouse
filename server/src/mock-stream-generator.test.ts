@@ -10,6 +10,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { MockStreamGenerator, seededRng, type ScenarioLogEntry } from "./mock-stream-generator.js";
 import type { TestEvent } from "./mock-stream-generator.js";
+import { mulberry32 } from "./calibration.js";
 
 // ── seededRng ─────────────────────────────────────────────────────────────────
 
@@ -28,6 +29,29 @@ describe("seededRng", () => {
     const seqA = Array.from({ length: 20 }, () => a());
     const seqB = Array.from({ length: 20 }, () => b());
     assert.ok(seqA.some((v, i) => v !== seqB[i]), "sequences should differ");
+  });
+
+  // C56: the earlier variant ran every seed into one cycle of 37,956 draws, so after a short tail seed 2
+  // was seed 1 shifted (they shared a run from seed 2's draw 9,031). Element-wise inequality cannot see a
+  // shift, and single values collide by chance in 2^32; a shared run of three consecutive draws does not.
+  test("two seeds share no run of three draws within the first 100,000 (C56)", () => {
+    const N = 100_000;
+    const draw = (seed: number): number[] => { const r = seededRng(seed); return Array.from({ length: N }, () => r()); };
+    const seqA = draw(1);
+    const seqB = draw(2);
+    const run = (s: number[], i: number): string => `${s[i]},${s[i + 1]},${s[i + 2]}`;
+    const runsA = new Set<string>();
+    for (let i = 0; i + 2 < N; i++) runsA.add(run(seqA, i));
+    let shared = -1;
+    for (let j = 0; j + 2 < N; j++) if (runsA.has(run(seqB, j))) { shared = j; break; }
+    assert.equal(shared, -1, `seed 2's draws from index ${shared} repeat a run of seed 1`);
+    assert.deepEqual(draw(1), seqA, "the same seed gives the same 100,000 draws");
+  });
+
+  test("seededRng is calibration's mulberry32 (one copy of the PRNG, C56)", () => {
+    const a = seededRng(42);
+    const b = mulberry32(42);
+    for (let i = 0; i < 1000; i++) assert.equal(a(), b(), `diverged at index ${i}`);
   });
 
   test("values are in [0, 1)", () => {

@@ -78,6 +78,11 @@ describe("parseJunit", () => {
     assert.deepEqual(suites[0]!.cases.map((c) => c.status), ["failed", "failed", "failed"]);
     assert.equal(suites[0]!.ts, undefined);
   });
+
+  it("reads a node:test todo as skipped even when it failed, in either order (C56)", () => {
+    const suites = parseJunit(`<testsuite name="s"><testcase name="a"><skipped type="todo" message="C58"/><failure type="testCodeFailure" message="x"/></testcase><testcase name="b"><failure/><skipped type="todo"/></testcase><testcase name="c"><skipped type="todo"/></testcase><testcase name="d"><failure/></testcase></testsuite>`);
+    assert.deepEqual(suites[0]!.cases.map((c) => c.status), ["skipped", "skipped", "skipped", "failed"]);
+  });
 });
 
 describe("commitOfVersion", () => {

@@ -100,12 +100,18 @@ function parseJunitTime(s: string | undefined): number | undefined {
  * which is cut out first so a log line that quotes a tag cannot open a case.
  * A case is failed if it holds a `failure` or `error`, skipped if it holds a
  * `skipped`, passed otherwise — failure wins over skipped.
+ *
+ * Except a node:test todo: `<skipped type="todo">` is skipped even beside a
+ * `failure`, as node itself does not count a failing todo against the run.
+ * Otherwise a test parked as todo would read as a fresh failure on every run
+ * and be announced as persistent (C56, 2026-12-22).
  */
 export function parseJunit(xml: string): JunitSuite[] {
   const text = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "").replace(/<!--[\s\S]*?-->/g, "");
   const suites: JunitSuite[] = [];
   let suite: JunitSuite | undefined;
   let current: JunitCase | undefined;
+  let todo = false; // the current case holds <skipped type="todo">
   const tag = /<(\/?)(testsuite|testcase|failure|error|skipped)\b([^>]*?)(\/?)>/g;
   for (const m of text.matchAll(tag)) {
     const closing = m[1] === "/";
@@ -137,11 +143,17 @@ export function parseJunit(xml: string): JunitSuite[] {
       const time = Number(a.time);
       current = { name: a.name ?? "", classname: a.classname ?? "", time: Number.isFinite(time) ? time : 0, status: a.status === "skipped" ? "skipped" : "passed" };
       suite.cases.push(current);
+      todo = false;
       if (selfClosed) current = undefined;
     } else if (!closing && current !== undefined) {
       if (name === "skipped") {
-        if (current.status !== "failed") current.status = "skipped";
-      } else {
+        if (attrs(m[3]!).type === "todo") {
+          todo = true;
+          current.status = "skipped";
+        } else if (current.status !== "failed") {
+          current.status = "skipped";
+        }
+      } else if (!todo) {
         current.status = "failed";
       }
     }

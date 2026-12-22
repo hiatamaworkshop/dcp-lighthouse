@@ -6,9 +6,9 @@
  * second rng. So the control of a seed is byte for byte the generator's stream, and a plant of the same
  * seed differs from it in nothing but those results.
  *
- * The rng is calibration.ts's mulberry32, not the generator module's `seededRng`: that one has no additive
- * step and runs every seed into one cycle of 37,956 draws (measured 2026-12-20), about a minute of stream,
- * so 50 seeds of it are not 50 samples.
+ * The rng is calibration.ts's mulberry32. The generator module's `seededRng` had no additive step and ran
+ * every seed into one cycle of 37,956 draws (measured 2026-12-20), so 50 seeds of it were not 50 samples;
+ * since C56 it is this same mulberry32.
  *
  * The strengths were set before any detection was run: ① is scenario AR's drop (agent pass 0.95 → 0.70),
  * ② and ④ lower the pooled pass rate by as much as ① does (so the live view has the same reason to fire
