@@ -27,6 +27,7 @@ import { Comparator } from "./comparison.js";
 import { applyLens, type LensEvent } from "./lens.js";
 import { WindowHistory } from "./window-history.js";
 import { Forecaster } from "./forecast.js";
+import { mulberry32 } from "./prng.js";
 
 const WINDOW_MS = 10_000;
 const RATE = 50; // events/sec — index.ts's generator rate
@@ -209,17 +210,6 @@ test("liveSpans: observation yields exactly LIVE_REFERENCE_WINDOW_COUNT windows"
 });
 
 // ── the regression proper: a fixed past burst must not flicker ──────────────
-
-function mulberry32(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * The RC shape at the scale index.ts actually runs: 50 evt/s over 4 agents,

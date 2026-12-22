@@ -28,6 +28,7 @@
  * primitives — left as a follow-up.
  */
 
+import { mulberry32 } from "./prng.js";
 import { RetentionBuffer } from "./retention-buffer.js";
 import { SnapshotCurator, type SnapshotPackage } from "./snapshot-curator.js";
 import type { LensEvent, LensResult } from "./lens.js";
@@ -63,21 +64,6 @@ export interface ABFixture {
 }
 
 // ── Deterministic injection ─────────────────────────────────────────────────
-
-/**
- * mulberry32 — tiny seeded PRNG so a fixture is reproducible from its seed.
- * An A/B trial must be auditable ("seed 7 produced this data and this
- * decision"), and unseeded Math.random would make every build a new dataset.
- */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Inject `count` Bernoulli pass/fail events uniformly over [fromTs, toTs).

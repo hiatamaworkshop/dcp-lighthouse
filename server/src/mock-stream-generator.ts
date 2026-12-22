@@ -11,7 +11,7 @@
  */
 
 import { randomBits, type DomainName } from "./bitpos.js";
-import { mulberry32 } from "./calibration.js";
+import { mulberry32 } from "./prng.js";
 
 // ── Seeded RNG ──────────────────────────────────────────────────────────────
 
@@ -19,7 +19,7 @@ import { mulberry32 } from "./calibration.js";
  * Seeded PRNG in [0, 1). Use this in tests to make event sequences
  * reproducible: two generators built with the same seed emit the same stream.
  *
- * It is calibration.ts's mulberry32, so there is one copy of the PRNG (C56).
+ * It is prng.ts's mulberry32, the only copy of the PRNG (C56, C59).
  * The earlier variant here had no additive constant, so every seed fell into
  * the same cycle of period 37,956 and different seeds were not independent.
  */

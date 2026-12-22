@@ -83,6 +83,16 @@ describe("parseJunit", () => {
     const suites = parseJunit(`<testsuite name="s"><testcase name="a"><skipped type="todo" message="C58"/><failure type="testCodeFailure" message="x"/></testcase><testcase name="b"><failure/><skipped type="todo"/></testcase><testcase name="c"><skipped type="todo"/></testcase><testcase name="d"><failure/></testcase></testsuite>`);
     assert.deepEqual(suites[0]!.cases.map((c) => c.status), ["skipped", "skipped", "skipped", "failed"]);
   });
+
+  it("keeps a tag whole when a quoted attribute holds a > (C59, node:test does not escape it)", () => {
+    const suites = parseJunit(`<testsuite name="x > y"><testcase name="a > b" time="0.5" classname="test"/><testcase name="c -> d/" time="1" classname="test"><skipped message="p > q" type="todo"/><failure type="testCodeFailure" message="r > s">[Error: r > s]</failure></testcase><testcase name="e" time="2" classname="test"><failure message="t > u"/></testcase></testsuite>`);
+    assert.equal(suites[0]!.name, "x > y");
+    assert.deepEqual(suites[0]!.cases, [
+      { name: "a > b", classname: "test", time: 0.5, status: "passed" },
+      { name: "c -> d/", classname: "test", time: 1, status: "skipped" },
+      { name: "e", classname: "test", time: 2, status: "failed" },
+    ]);
+  });
 });
 
 describe("commitOfVersion", () => {

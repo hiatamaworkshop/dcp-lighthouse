@@ -98,6 +98,8 @@ function parseJunitTime(s: string | undefined): number | undefined {
  * A tag scan, not an XML parser: the files are machine-written and the only
  * free text (failure messages, captured output) is either escaped or CDATA,
  * which is cut out first so a log line that quotes a tag cannot open a case.
+ * A `>` inside a quoted attribute does not end the tag: XML allows it there and
+ * node:test writes it as is, so a test named "a > b" would lose its name (C59).
  * A case is failed if it holds a `failure` or `error`, skipped if it holds a
  * `skipped`, passed otherwise — failure wins over skipped.
  *
@@ -112,7 +114,7 @@ export function parseJunit(xml: string): JunitSuite[] {
   let suite: JunitSuite | undefined;
   let current: JunitCase | undefined;
   let todo = false; // the current case holds <skipped type="todo">
-  const tag = /<(\/?)(testsuite|testcase|failure|error|skipped)\b([^>]*?)(\/?)>/g;
+  const tag = /<(\/?)(testsuite|testcase|failure|error|skipped)\b((?:[^>"]|"[^"]*")*?)(\/?)>/g;
   for (const m of text.matchAll(tag)) {
     const closing = m[1] === "/";
     const name = m[2]!;

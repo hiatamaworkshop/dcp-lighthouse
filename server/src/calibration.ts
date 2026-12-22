@@ -26,6 +26,7 @@
  * cost: Šidák preserves family-wise alpha, it does not preserve power).
  */
 
+import { mulberry32 } from "./prng.js";
 import { RetentionBuffer, type RetentionBufferOptions } from "./retention-buffer.js";
 import { WindowHistory } from "./window-history.js";
 import { SnapshotCurator, familyWiseAlpha } from "./snapshot-curator.js";
@@ -35,20 +36,8 @@ import type { QObserveParams } from "./q-registry.js";
 /** Anchor for generated streams; arbitrary but fixed so runs are reproducible. */
 const T0 = 2_000_000;
 
-/**
- * mulberry32 — the same tiny seeded PRNG the fixtures use. Reproducibility is
- * the property that lets a calibration figure be compared across commits at
- * all: an unseeded stream would make every run a different experiment.
- */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// Re-exported: the harnesses and tests take the PRNG from here.
+export { mulberry32 };
 
 export interface StreamShape {
   /** Length of the reference span and of the observation span, in ms. */
