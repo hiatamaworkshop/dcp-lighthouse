@@ -12,7 +12,7 @@
   - C56 のレビュー（`/code-review medium`）で見つかった、C56 より前からの不具合。名前に `>` を含む試験が名前を失い、ジョブの中で 1 つの `testId` に潰れていた。該当する試験の履歴は修正の前後で切れる
   - `mulberry32` は `server/src/prng.ts` の 1 つだけになった（乱数列は不変）
   - 常駐を再起動し、次に届いた build `1797944117274-13472` で空の名前が 918 件中 0 件。ほかの 3 ジョブは再起動後のビルドを未確認
-- [x] C56 `seededRng` を、シードごとに別の列を出す PRNG に直す (2026-12-22, user の言葉で閉じた。レビューは無し。完了条件 4 件を確認。npm test 917 件中 915 件成功・2 件は C58 の todo。記録は ROADMAP_BRIEF の 2026-12-22（1）の節)
+- [x] C56 `seededRng` を、シードごとに別の列を出す PRNG に直す (2026-12-22, user の言葉で閉じた。レビュー済み 2026-12-22（`/code-review medium`、直した分は C59）。完了条件 4 件を確認。npm test 917 件中 915 件成功・2 件は C58 の todo。記録は ROADMAP_BRIEF の 2026-12-22（1）の節)
   - `seededRng` は `calibration.ts` の `mulberry32` を呼ぶだけになった。独立なシードで落ちた 2 件 (`e2e-verify` の baseline quiet と live AR) はシードを選び直さず、線を保ったまま todo にして C58 へ
   - 受け手の `parseJunit` が落ちた todo を失敗と読み、常駐で偽の持続の名乗り 2 件が出た。`<skipped type="todo">` を failure より優先して直した (常駐は再起動まで旧い読み)
 

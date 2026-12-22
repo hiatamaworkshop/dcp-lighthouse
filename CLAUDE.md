@@ -19,9 +19,9 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 
 ---
 
-## 現在地 (2026-12-22、C56 まで)
+## 現在地 (2026-12-22、C59 まで)
 
-- Phase 0 + Phase 1、L1〜L5 完了。テスト 917 件 (うち 2 件は C58 の todo)
+- Phase 0 + Phase 1、L1〜L5 完了。テスト 918 件 (うち 2 件は C58 の todo)
 - 実データ較正 (Wikimedia / OTel、第 1〜5 段階) は完了。収集は 2026-11-17 に停止 (タスク無効化・データ保持)、未使用の保留期間は無い
 - 実データ: Kubernetes Prow (`data/prow/`、`test-stream` = 1 時間窓 × 参照 30 窓、本番配線 C12〜C28) と、本物の回帰がある Mozilla Treeherder `autoland` (`data/treeherder/`、C25・C29: ジョブ種の持続が回帰の 90% を拾うが名乗りの 4 割は flaky)
 - 追加機能はすべて opt-in (環境変数は「起動・テスト」): `ingest` と送り手 (C30・C37・C38・C44)、flaky の履歴 (C35・C36)、相対の同時多発 (C34・C39)、全 pass の参照の採点 (C18・C40〜C42。1 試験の回帰の捕捉が落ちるのは user 判断で受け入れ)
@@ -31,6 +31,7 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 - C50 (蓄積の初読み、12-18): 働いているのは持続の名乗りだけ。C39 は参照窓が最大 6/8 で全期間盲目、本物の回帰は未観測。送り手は 4 つ (traffic-flock・cairn を追加)
 - C55 (12-20): 固定 `#regroup` を帰無にした `CuratedPlanner` のハーネス (`c55-*.ts`・スタブだけ)。決定論の 2 スタブはどちらも線を割り、③ のバーストの線は届かない形だった
 - C56 (12-22): `seededRng` を `mulberry32` に揃えた。独立なシードで、RuleBrain は本番の設定の純粋な baseline 600 秒でシードの 34% が誤警報する (旧 `seededRng` は全シードが同じサイクルで、「20 シードで 0」は 1 標本だった)。落ちた 2 件は線を保って todo
+- C59 (12-22): 受け手の `parseJunit` が名前に `>` を含む試験を 1 つの `testId` に潰していたのを直した。`mulberry32` は `prng.ts` の 1 つだけ
 - **次**: 台帳 `## 予定` は C58 (RuleBrain の baseline の誤警報。先に内訳を測る)。提案は C11・C57 (③ の決め直し、実モデルの起票はその後)
 - 数値・日付つきの経緯は `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 700 KB 超)
 
@@ -91,6 +92,7 @@ server/src/      Node.js / TypeScript
   comparison.ts           $Q[compare] を解決して採点する唯一の場所 (package が comparison を名乗る)
   forecast.ts / forecast-monitor.ts   $F の行 (kriging、virtual: true) と較正の常時監視
   forecast-scenarios.ts / f3-harness.ts   C47 の F3: $F の区間から楽観・基準・悲観と名乗り、植え込みの下り坂で測るハーネス (本番には未配線)
+  prng.ts                 mulberry32 (シードつき乱数はこの 1 つだけ)
   calibration.ts          誤警報率/検出力の測定器 (レンズを引数に取る)
   q-collector-binding.ts / q-retention-binding.ts   $Q → StCollector / retention の動的 bind
   stream-profile.ts       定数の束を名前で選ぶ (mock = 従来 / test-stream)
