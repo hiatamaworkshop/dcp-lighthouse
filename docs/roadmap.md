@@ -4,9 +4,13 @@
 
 ## 予定
 
-- [ ] C56
+- [ ] C58
 
 ## 閉じた項目
+
+- [x] C56 `seededRng` を、シードごとに別の列を出す PRNG に直す (2026-12-22, user の言葉で閉じた。レビューは無し。完了条件 4 件を確認。npm test 917 件中 915 件成功・2 件は C58 の todo。記録は ROADMAP_BRIEF の 2026-12-22（1）の節)
+  - `seededRng` は `calibration.ts` の `mulberry32` を呼ぶだけになった。独立なシードで落ちた 2 件 (`e2e-verify` の baseline quiet と live AR) はシードを選び直さず、線を保ったまま todo にして C58 へ
+  - 受け手の `parseJunit` が落ちた todo を失敗と読み、常駐で偽の持続の名乗り 2 件が出た。`<skipped type="todo">` を failure より優先して直した (常駐は再起動まで旧い読み)
 
 - [x] C55 `CuratedBrain` のレンズ選択を、決定論の固定 replay を帰無仮説に置いて測るハーネス (2026-12-20, user の言葉で閉じた。レビューは無し。完了条件 4 件を確認。npm test 914 件成功。記録は ROADMAP_BRIEF の 2026-12-20（6）（7）の節)
   - `server/src/c55-{plants,harness,stubs}.ts` と起動口 `run-c55-report.ts`。植え込み 4 種と対照、スタブ 2 方針 (定数の agentId・プロンプトだけを読む)、50 シード。実モデルは走らせていない
@@ -248,16 +252,16 @@ C10 の結果: 10 s 腕は全体 1 時間で成り立つが、V-a (60 s 窓・�
 - 起こす条件: user が 60 s 窓の比較行を本番に持つと決めたとき
 - 案: 上限を窓の幅ごとに窓数で持つ (60 s 窓で 24 時間は 1440 件の要約)。6〜24 時間のどこから成り立つかは未測定で、決めるときに先に測る
 
-### C56. `seededRng` を、シードごとに別の列を出す PRNG に直す
+### C58. `RuleBrain` の、本番の設定での baseline の誤警報を減らす
 
-設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-20 (7) の「測定器の欠陥」。
-`mock-stream-generator.ts` の `seededRng` は mulberry32 の加算定数が無く、どのシードでも周期 37,956 の同じサイクルに落ちる (約 70 秒分の事象)。シードを変えても独立な列にならない。使っているのは試験だけ (`mock-stream-generator`・`rule-brain`・`e2e-verify`) で、本番の既定は `Math.random`、較正と A/B は `calibration.ts` の `mulberry32` なので測定値には影響しない。C55 のハーネスは `mulberry32` を使っていて触らない。
+設計: `docs/devlog/ROADMAP_BRIEF.md` 2026-12-22 (1)。
+独立なシード (C56) で、純粋な baseline を本番の設定 (`windowMs` 5000・tick 1 秒・600 秒) で流すと、シード 1〜200 のうち 68 本 (34%) で `rerouteSchema` が少なくとも 1 回出る。agent はほぼ均等 (A 20・B 21・C 21・D 24)。それまでの「20 シードで 0」は、全シードが同じサイクルに落ちる旧 `seededRng` での 1 標本だった。本番の mock は `Math.random` なので、ダッシュボードの primary もおそらく同じ率で誤警報している。live AR の試験 (実タイマ) も単独で 5 回に 1 回落ちる。
 
 #### 完了条件
-- [ ] `seededRng` が `calibration.ts` の `mulberry32` を呼ぶ (PRNG のコピーを 2 つ持たない)。名前と呼び出し側の形は変えない
-- [ ] 試験: 異なるシード 2 本の先頭 100,000 個の列が一致しないこと、同じシードなら同じ列になること
-- [ ] `seededRng` を使う試験が通る。列が変わって落ちる試験は、判定の線を緩めずにシードか期待値を直し、直した箇所と理由を ROADMAP_BRIEF に記録する
-- [ ] 本番の既定の出力 (mock の `Math.random`)・較正・A/B のシード集合はバイト同一のまま
+- [ ] 34% の内訳を先に測る: 発火した tick の窓の pass 率と、学習した baseline・閾値の位置 (warmup 直後か、EWMA が下がった後か)、5 秒窓 × 1 秒 tick の重なりで同じ揺れが続けて数えられる分。測ったあとで直し方を決め、決めた線を ROADMAP_BRIEF に記録する
+- [ ] 直した後、baseline quiet の試験 (`e2e-verify.test.ts`) の todo を外し、線 (20 シードで決定 0) を緩めずに通る。シードは選び直さない
+- [ ] AR の 5 秒の基準 (仮想時計の試験) と、live AR の試験の todo を外して通ること。live AR は 30 回の実行で落ちないこと
+- [ ] 誤警報率をシード 200 本で出す測定を残す (起動口か試験)。線を割ったシードの数を出力に並べる
 
 ### C57. C55 の ③ (粗窓より短いバースト) を、固定ルールが届かない植え込みに決め直す
 状態: 提案

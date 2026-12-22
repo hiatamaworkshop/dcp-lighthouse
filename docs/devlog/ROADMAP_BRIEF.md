@@ -7953,3 +7953,18 @@ user 決定。対象はモックへの合成の植え込み (① 1 agent 局在 
 
 **測定器の欠陥 (直した)**: 最初の実行は `mock-stream-generator.ts` の `seededRng` を使っていた。この関数は mulberry32 の加算定数が無く、**全シードが周期 37,956 の同じサイクルに落ちる** (約 70 秒分の事象)。50 シードが独立でなく、pooled の誤警報率が 1 package あたり 0.16% だった。`calibration.ts` の `mulberry32` に替えると 5.3% (20 シード・1220 package)。上の表は差し替え後。最初の実行の表は破棄した (fixed ① 50/50・③ 39/50・対照 0/4)。植え込みの比率の元になる domain の割合も数え直した。`seededRng` を使うのは試験 (`mock-stream-generator`・`rule-brain`・`e2e-verify`) だけで、較正と A/B の測定は別の `mulberry32` なので影響しない。`seededRng` 自体は変えていない。
 
+## 2026-12-22 (1) — C56: `seededRng` を `mulberry32` に揃えたら、RuleBrain の baseline の誤警報 34% が出た (C58 を起票)
+
+**直したこと**: `mock-stream-generator.ts` の `seededRng` は `calibration.ts` の `mulberry32` を呼ぶだけにした (PRNG のコピーは 1 つ)。名前と呼び出し側の形は同じ。本番の既定 (`Math.random`)・較正・A/B・C55 のハーネスは `mulberry32` 自体を変えていないのでバイト同一。
+
+**試験**: 「シード 1 と 2 の先頭 100,000 個が 3 個連続の並びを 1 つも共有しない」と「同じシードなら同じ 100,000 個」。要素ごとの不一致は旧実装でも通る (同じサイクルのずれた位置でも要素ごとには違う) ので使わない。値 1 個の一致は 2^32 の中で偶然に起きる (`mulberry32` でもシード 2 の 15,153 個目がシード 1 の 10 万個の中にあった) ので、3 個の並びにした。旧実装ではシード 2 の 9,031 個目から並びが一致し (尾を抜けてサイクルに合流)、新しい試験は落ちることを確かめた。`seededRng` と `mulberry32` が 1000 個一致する試験も足した。
+
+**落ちた試験 2 件 (シードは選び直さず、線を保ったまま todo にした。user 決定)**
+- `e2e-verify` の baseline quiet (本番の設定 `windowMs` 5000・tick 1 秒・600 秒・20 シードで決定 0): 8/20 のシードで `rerouteSchema` が出る。シード 1〜200 では 68/200 (34.0%) で、agent はほぼ均等 (A 20・B 21・C 21・D 24)。それまでの「20 シードで 0」と、試験の注記にある per-agent baseline の修正の効果 (大域 0.80 で約 30% → 0) は、全シードが同じサイクルに落ちる旧 `seededRng` での 1 標本だった。本番の mock は `Math.random` なので、ダッシュボードの primary もおそらく同じ率で誤警報している
+- `e2e-verify` の live AR (実タイマ、シード 42): 全体の実行で 1 回落ち、単独では 5 回中 1 回落ちた。注記の「30 回で 0」も旧 `seededRng` での測定
+- シードを静かなものに選び直すのは、警報率を設計値に合わせて調整するのと同じなのでしなかった。2 件は `{ todo }` で走り続ける。直すのは C58
+
+**ほかの `seededRng` の使い手** (`mock-stream-generator`・`rule-brain` のシード 2025・`e2e-verify` の残り) は列が変わっても通った。
+
+**受け手の JUnit の読み (直した)**: 落ちた todo は node の JUnit で `<skipped type="todo">` と `<failure>` の両方を持ち、`prow-import.ts` の `parseJunit` は「failure が skipped に勝つ」ので失敗と読んでいた。node 自身は落ちた todo を実行の失敗に数えない。todo の印を付けた試験が毎回の新しい失敗として数えられないよう、`<skipped type="todo">` はどちらの順でも `failure` より勝つことにした (試験を 1 件追加)。`data/` の記録済み Prow・Treeherder・ingest に `type="todo"` は無いので、既存の読みはバイト同一。
+- todo にする前の全体の実行 (build `1797939429752-22640`、2 件失敗) と、todo にした後・この修正の前の実行 (build `1797939895080-1744`) が常駐へ送られ、後者で**持続の名乗り 2 件**が出た。これは偽物で、`/persistence` の名乗りの履歴に残る。常駐はビルドして再起動するまでこの修正を持たない。
