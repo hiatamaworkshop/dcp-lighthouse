@@ -110,7 +110,7 @@ ANTHROPIC_API_KEY=sk-... node dist/run-ab-strategy-b.js --arm=curated_context --
 | Brain の次段 | 決定の可逆性と審議の記録 (C45)、curator の旗でだけ訊く `curated` (C46、実モデルは未測定) |
 | 予見の名乗り (F3、C47) | 植え込みで 3 基準のうち 2 つが不成立。本番には載せない |
 
-次: 予定は空。提案は C11・C55。
+次: C58 はレビュー待ち。提案は C11・C57。
 
 ## 実データ較正期間の運用
 
@@ -142,6 +142,7 @@ node dist/run-treeherder-c35-report.js --from 2026-10-24 --to 2026-11-06      # 
 node dist/run-treeherder-c34-report.js --from 2026-10-24 --to 2026-11-06      # 相対的な同時多発検出 (C34_RELATIVE_BURST) の Treeherder + Prow 89 日比較 (C34)
 node --max-old-space-size=4096 dist/run-prow-c39-report.js                     # Prow 89 日を本番の配線に流し、相対の同時多発の窓・件数を C34 の数えと突き合わせる (C39、不一致なら終了コード 1)
 node --max-old-space-size=8192 dist/run-prow-c18-report.js                     # 全 pass 参照の帰無 (allPassBinaryNull) を off / C40 のみ / on で並べる: ジョブ別の盲目・失敗数別の発火・C20 の植え込み・粗窓 → #regroup (C18 の探索、数えるだけ)
+node dist/run-rule-brain-quiet-report.js   # C58: RuleBrain の純粋な baseline の誤警報を、本番の設定でシード 200 本ぶん数える (--seeds N)
 node dist/run-otlp-receiver.js             # OTel Demo の受け口 (:4318、OTLP/HTTP JSON のみ、data/otel/)
 node dist/run-otel-flag-schedule.js        # H4 の障害フラグ切替 (既定: paymentFailure 50%、休止 10%、≒ 24 h)。真値は data/otel/flags.jsonl
 node dist/run-otel-report.js --from <day> --to <day>   # H4。p=1 の配線確認が通らなければ判定を出さない (判定日 10-03 は使用済み)

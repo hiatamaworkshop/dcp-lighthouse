@@ -19,8 +19,8 @@
  * (See ROADMAP_BRIEF 2026-06-11 静穏テスト異議.)
  *
  * Three rules:
- *   AR  — agent pass rate drops BASELINE_DELTA below its learned baseline for
- *          REGRESSION_TICKS → emit rerouteSchema proposal for that agent
+ *   AR  — agent pass rate drops under its threshold (learned baseline − delta, or the
+ *          exact-tail line if lower; TAIL_ALPHA) for REGRESSION_TICKS → emit rerouteSchema proposal for that agent
  *   CG  — a domain's coverage gap persists for GAP_TICKS consecutive ticks
  *          → emit schemaUpdate proposal
  *   RC  — an agent pass rate briefly dips into [BRIEF_DIP_FLOOR, agentThreshold)
@@ -52,15 +52,25 @@ const BASELINE_DELTA = 0.10;         // regression threshold = learned baseline 
                                      // value comes from $Q[schema:test_result:v1].baseline_delta
                                      // (ROADMAP L2-1). Kept as a constant so RuleBrain works
                                      // standalone (no registry) in tests and other callers.
-const SE_Z = 3.5;                    // the threshold is also never closer to the baseline than
-                                     // SE_Z standard errors of THIS tick's window:
-                                     //   threshold = baseline − max(delta, SE_Z·√(b(1−b)/n)).
-                                     // A fixed delta is a fixed number of σ only at one event
-                                     // rate. It was tuned at 50 evt/s; the generator actually
-                                     // ran ~32 evt/s on Windows, n per window fell by a third,
-                                     // and quiet false reroutes went from 0.004/min to 0.37/min
-                                     // (2026-09-27 review, finding 1). At 50 evt/s the delta
-                                     // still governs agent-A/C, so AR's latency is unchanged.
+export const TAIL_ALPHA = 2e-6;      // the threshold is also never closer to the baseline than
+                                     // the pass count whose EXACT binomial lower tail under the
+                                     // baseline, at THIS tick's window size n, is below TAIL_ALPHA:
+                                     //   threshold = min(baseline − delta, (k*+1)/n),
+                                     //   k* = largest k with P(X ≤ k | n, baseline) < TAIL_ALPHA.
+                                     // A fixed delta is a fixed tail only at one event rate (at
+                                     // ~32 evt/s instead of 50 the quiet false reroutes went from
+                                     // 0.004/min to 0.37/min, 2026-09-27 review, finding 1).
+                                     // C58 (2026-12-24): the earlier 3.5σ normal line sat at an
+                                     // exact tail of ~1e-3, not 2.3e-4 (the binomial is skewed
+                                     // near 1), and two consecutive ticks were not two samples —
+                                     // a 5 s window read every 1 s holds the same failures for 5
+                                     // ticks (the next tick was under the line 38% of the time).
+                                     // Pure baseline fired on 34% of seeds over 600 s. TAIL_ALPHA
+                                     // is a budget, not a fit: 0.1% false alarms per 600 s over
+                                     // 4 agents, Šidák over the 480 non-overlapping 5 s windows.
+                                     // Its cost: at n≈62 the line falls from 0.850 to 0.774 for
+                                     // agent-A/C (0.736→0.645 B, 0.767→0.677 D). (ROADMAP_BRIEF
+                                     // 2026-12-24.)
 const WARMUP_TICKS = 10;             // ticks observed before an agent's threshold is trusted.
                                      // No AR/RC firing during warmup (no baseline yet).
 const MIN_OBS_COUNT = 3;             // events required in a tick's window for that tick to
@@ -80,11 +90,15 @@ const THRESHOLD_FLOOR = 0;           // absolute floor for the regression thresh
 
 // ── Thresholds ──────────────────────────────────────────────────────────────
 
-const REGRESSION_TICKS = 2;          // consecutive sub-threshold ticks before AR fires.
-                                     // 2 (not 3): with 5s window & 50 evt/s, passRate crosses
-                                     // the per-agent threshold ~3–4s after onset; 3 ticks would
-                                     // exceed §10's 5s criterion. Per-agent threshold makes this
-                                     // safe — a low-baseline agent no longer false-fires (异议).
+const REGRESSION_TICKS = 1;          // consecutive sub-threshold ticks before AR fires.
+                                     // 1 since C58 (was 2): a 5 s window read every 1 s
+                                     // re-reads the same failures, so a second tick is not a
+                                     // second sample, and with the exact-tail line it only cost
+                                     // latency. Over seeds 1–200, AR (agent-C 0.95→0.70) within
+                                     // §10's 5 s: 2 ticks 61%, 1 tick 87% (the 3.5σ line before
+                                     // C58: 93%). Pure-baseline false alarms: 2 ticks 0/200,
+                                     // 1 tick 2/200 seeds. The per-agent threshold keeps a
+                                     // low-baseline agent from false-firing (异议).
 const REARM_TICKS = 3;               // consecutive healthy ticks before a rerouted agent can
                                      // be rerouted again. 1 (the old behaviour) let a single
                                      // noisy tick above threshold in the middle of one 30s
@@ -234,14 +248,19 @@ export class RuleBrain implements BrainAdapter {
         // (2026-09-27 review, finding 1).
         this.agentBaseline.set(a.agentId, prev + (a.passRate - prev) / (obs + 1));
       } else {
-        const healthy = a.passRate >= this.thresholdAt(prev, a.eventCount);
+        // Learn only from ticks within the effect-size band (baseline − delta), not from
+        // everything above the firing line. The two were the same line until C58; the
+        // exact-tail line sits further down (0.774 for agent-A/C at n≈62), and learning
+        // down to it let a regression still filling the window drag its own baseline
+        // with it (live AR, 200 ms ticks: 0.92 → 0.78, never fired).
+        const healthy = a.passRate >= Math.max(prev - this.baselineDelta(), THRESHOLD_FLOOR);
         if (healthy) {
           this.agentBaseline.set(
             a.agentId,
             BASELINE_ALPHA * a.passRate + (1 - BASELINE_ALPHA) * prev,
           );
         }
-        // else: below threshold — freeze baseline.
+        // else: below the band — freeze baseline.
       }
       this.agentObsCount.set(a.agentId, obs + 1);
     }
@@ -258,10 +277,10 @@ export class RuleBrain implements BrainAdapter {
     return baseline === undefined ? null : this.thresholdAt(baseline, n);
   }
 
-  /** baseline − max(delta, SE_Z·SE), floored — see SE_Z for why both terms. */
+  /** min(baseline − delta, exact-tail line), floored — see TAIL_ALPHA for why both terms. */
   private thresholdAt(baseline: number, n: number): number {
-    const se = Math.sqrt((baseline * (1 - baseline)) / Math.max(n, 1));
-    return Math.max(baseline - Math.max(this.baselineDelta(), SE_Z * se), THRESHOLD_FLOOR);
+    const line = Math.min(baseline - this.baselineDelta(), binomialTailLine(n, baseline, TAIL_ALPHA));
+    return Math.max(line, THRESHOLD_FLOOR);
   }
 
   // ── AR: agent regression ──────────────────────────────────────────────────
@@ -284,7 +303,7 @@ export class RuleBrain implements BrainAdapter {
           const baseline = this.agentBaseline.get(a.agentId)!;
           this.pendingDecisions.push({
             type: "rerouteSchema",
-            reason: `Agent ${a.agentId} pass rate ${(a.passRate * 100).toFixed(1)}% dropped below its learned baseline ${(baseline * 100).toFixed(1)}% (threshold ${(threshold * 100).toFixed(1)}%) for ${ticks} ticks`,
+            reason: `Agent ${a.agentId} pass rate ${(a.passRate * 100).toFixed(1)}% dropped below its learned baseline ${(baseline * 100).toFixed(1)}% (threshold ${(threshold * 100).toFixed(1)}%) for ${ticks} tick(s)`,
             qProposal: {
               scope: `schema:test_result:v1`,
               params: { reroute_agent: a.agentId, destination: "audit" },
@@ -431,4 +450,25 @@ export class RuleBrain implements BrainAdapter {
       }
     }
   }
+}
+
+/**
+ * The pass rate a window of n events must fall below for its pass count to sit
+ * in the exact binomial lower tail under rate p at level alpha (C58):
+ * (k* + 1) / n, with k* the largest k such that P(X ≤ k | n, p) < alpha.
+ * 0 when even k = 0 is not that rare (n too small to judge: never fires).
+ * The pmf runs in log space so a large n does not underflow (1 − p)^n.
+ */
+export function binomialTailLine(n: number, p: number, alpha: number): number {
+  if (n < 1 || p <= 0) return 0;
+  if (p >= 1) return 1; // any failure is impossible under the baseline: only n passes is not rare
+  const logRatio = Math.log(p / (1 - p));
+  let logPmf = n * Math.log(1 - p); // k = 0
+  let cdf = 0;
+  for (let k = 0; k <= n; k++) {
+    if (k > 0) logPmf += Math.log((n - k + 1) / k) + logRatio;
+    cdf += Math.exp(logPmf);
+    if (cdf >= alpha) return k / n; // k is the first count that is NOT rare: k* = k − 1
+  }
+  return 1;
 }

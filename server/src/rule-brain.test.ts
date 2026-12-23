@@ -7,7 +7,7 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { RuleBrain } from "./rule-brain.js";
+import { RuleBrain, binomialTailLine, TAIL_ALPHA } from "./rule-brain.js";
 import { seededRng } from "./mock-stream-generator.js";
 import { QRegistry } from "./q-registry.js";
 import type { STSnapshot, AgentStats, DomainStats } from "./testor-adapter.js";
@@ -49,20 +49,17 @@ function warmup(brain: RuleBrain, agents: AgentStats[], ticks = WARMUP) {
 // ── AR rule ──────────────────────────────────────────────────────────────────
 
 describe("RuleBrain — AR rule (per-agent baseline)", () => {
-  test("rerouteSchema fires after REGRESSION_TICKS below the learned baseline", () => {
+  test("rerouteSchema fires on the first tick below the line, and only once", () => {
     const brain = new RuleBrain();
-    // Establish baseline ~0.95 → threshold ~0.85
+    // Establish baseline ~0.95 → threshold ~0.85 at n=100
     warmup(brain, [makeAgent("agent-C", 0.95)]);
     const snap = makeSnapshot([makeAgent("agent-C", 0.70)]); // 0.70 < 0.85
 
-    // 1 tick below threshold: not yet (REGRESSION_TICKS=2)
-    feedN(brain, snap, 1);
-    brain.observe(snap);
-    // tick 2: should fire
-    const decisions = brain.decide();
-    const d = decisions.find((d) => d.type === "rerouteSchema");
-    assert.ok(d, "rerouteSchema should fire on the 2nd sub-threshold tick (REGRESSION_TICKS=2)");
+    brain.observe(snap); // REGRESSION_TICKS=1 (C58)
+    const d = brain.decide().find((d) => d.type === "rerouteSchema");
+    assert.ok(d, "rerouteSchema should fire on the 1st sub-threshold tick");
     assert.equal((d!.meta as { agentId: string }).agentId, "agent-C");
+    assert.equal(feedN(brain, snap, 3).filter((x) => x.type === "rerouteSchema").length, 0, "no repeat");
   });
 
   test("low-baseline agent does NOT fire just for being below the global 0.80", () => {
@@ -521,5 +518,61 @@ describe("RuleBrain — reroute re-arms only after REARM_TICKS healthy ticks", (
     feedN(brain, low, 3);
     feedN(brain, high, 3);
     assert.equal(reroutes(feedN(brain, low, 3)), 1);
+  });
+});
+
+// ── C58: exact binomial tail line and the learning band ─────────────────────
+
+/** P(X ≤ k | n, p), summed directly (n small enough here not to underflow). */
+function binLower(k: number, n: number, p: number): number {
+  let pmf = Math.pow(1 - p, n);
+  let s = pmf;
+  for (let i = 1; i <= k; i++) {
+    pmf *= ((n - i + 1) / i) * (p / (1 - p));
+    s += pmf;
+  }
+  return s;
+}
+
+describe("RuleBrain — exact binomial tail line (C58)", () => {
+  test("the line is the first pass count that is not rare", () => {
+    for (const [n, p] of [[62, 0.95], [62, 0.88], [37, 0.9], [200, 0.95]] as const) {
+      const k = Math.round(binomialTailLine(n, p, TAIL_ALPHA) * n); // passes below k fire
+      assert.ok(k >= 1, `n=${n} p=${p}: some count is rare`);
+      assert.ok(binLower(k - 1, n, p) < TAIL_ALPHA, `n=${n} p=${p}: k−1=${k - 1} is in the tail`);
+      assert.ok(binLower(k, n, p) >= TAIL_ALPHA, `n=${n} p=${p}: k=${k} is not`);
+    }
+  });
+
+  test("the 3.5σ normal line it replaced sat far outside the tail it named", () => {
+    // agent-A/C at n=62: the old line 0.85 (delta governed) fired on 52/62 passes or fewer.
+    assert.ok(binLower(52, 62, 0.95) > 4 * 2.33e-4, "binomial skew: the old line was ≫ Φ(−3.5)");
+    assert.ok(binomialTailLine(62, 0.95, TAIL_ALPHA) < 0.8);
+  });
+
+  test("edges: no events, a perfect baseline, and a large window", () => {
+    assert.equal(binomialTailLine(0, 0.95, TAIL_ALPHA), 0);
+    assert.equal(binomialTailLine(4, 0.95, TAIL_ALPHA), 0, "4 events: even 0 passes is not that rare (0.05^4 = 6e-6)");
+    assert.equal(binomialTailLine(5, 0.95, TAIL_ALPHA), 0.2, "5 events: only 0 passes is in the tail");
+    assert.equal(binomialTailLine(62, 1, TAIL_ALPHA), 1, "any failure is impossible under a perfect baseline");
+    const big = binomialTailLine(5_000, 0.95, TAIL_ALPHA); // (0.05)^5000 underflows outside log space
+    assert.ok(big > 0.93 && big < 0.95, `n=5000 line ${big}`);
+  });
+});
+
+describe("RuleBrain — baseline learns only inside the effect-size band (C58)", () => {
+  test("a drop between the band and the firing line neither fires nor drags the baseline", () => {
+    const brain = new RuleBrain();
+    warmup(brain, [makeAgent("agent-C", 0.95)], 40);
+    // 0.83 at n=100: under baseline − delta (0.85), above the exact-tail line.
+    assert.ok(binomialTailLine(100, 0.95, TAIL_ALPHA) < 0.83);
+    const mid = feedN(brain, makeSnapshot([makeAgent("agent-C", 0.83)]), 40);
+    assert.equal(mid.filter((d) => d.type === "rerouteSchema").length, 0, "0.83 is above the line");
+
+    const fired = feedN(brain, makeSnapshot([makeAgent("agent-C", 0.70)]), 2)
+      .find((d) => d.type === "rerouteSchema");
+    assert.ok(fired, "0.70 fires");
+    const baseline = (fired.meta as { baseline: number }).baseline;
+    assert.ok(baseline > 0.949, `baseline held at ${baseline} (learning down to the line would drag it toward 0.83)`);
   });
 });

@@ -21,6 +21,7 @@ import { MockStreamGenerator, seededRng } from "./mock-stream-generator.js";
 import { TestorAdapter, agentExtractor } from "./testor-adapter.js";
 import { RetentionBuffer } from "./retention-buffer.js";
 import { RuleBrain } from "./rule-brain.js";
+import { runBaselineQuiet } from "./rule-brain-quiet.js";
 import { SnapshotCurator } from "./snapshot-curator.js";
 import type { BrainDecision } from "./brain-adapter.js";
 import type { LensEvent } from "./lens.js";
@@ -58,10 +59,11 @@ async function waitForDecision(
 //
 // Analysis (rate=50 evt/s, agent-C ≈ 12.5 evt/s, passRate=0.70):
 //   t+0:  regression start. window=[t-5000,t], all baseline → passRate≈0.95
-//   t+4s: window has 1s baseline + 4s regression agent-C
-//         (12.5 + 50 events, 11.875 + 35 passes → passRate=0.75) < 0.80 → tick 1
-//   t+5s: all 5s in window are regression → passRate=0.70 → tick 2 → fires!
-//   Latency = 5s = §10 criterion. Requires REGRESSION_TICKS=2 (was 3 → 7s).
+//   t+4s: window has 1s baseline + 4s regression agent-C → expected passRate≈0.75
+//   t+5s: all 5s in window are regression → passRate≈0.70
+//   The line (exact tail, C58) is ≈0.77 at n≈62, so it usually fires at t+4 or t+5.
+//   REGRESSION_TICKS=1 (C58; was 2). One seed is asserted here; over seeds 1–200
+//   the 5s criterion holds for 87%.
 
 describe("E2E AR — production-config (virtual clock, 異議 1 fix)", () => {
   test("rerouteSchema fires within 5s with production windowMs=5000ms", () => {
@@ -116,7 +118,7 @@ describe("E2E AR — production-config (virtual clock, 異議 1 fix)", () => {
     const latencyTicks = (vt - REGRESSION_START) / 1_000;
     assert.ok(
       latencyTicks <= 5,
-      `AR latency ${latencyTicks}s exceeds 5s §10 criterion (production config: windowMs=5000ms, REGRESSION_TICKS=2)`,
+      `AR latency ${latencyTicks}s exceeds 5s §10 criterion (production config: windowMs=5000ms, REGRESSION_TICKS=1; seed 42 — over seeds 1–200, 87% are within 5s, C58)`,
     );
   });
 });
@@ -127,10 +129,16 @@ describe("E2E AR — production-config (virtual clock, 異議 1 fix)", () => {
 // the real stack on real timers (generator scenario → adapter → brain tick
 // loop), so it proves the regression actually travels that path. The §10 "≤5s"
 // criterion is asserted by the virtual-clock test above, which is deterministic
-// AND uses production parameters (windowMs=5000, tick=1000ms). This test runs
-// windowMs=3000 / tick=200ms under timingScale=0.2, so its wall-clock latency
-// was never the production figure — asserting it here measured host load, not
-// the brain (measured 2026-08-18: 12.5% failure over 40 runs).
+// AND uses production parameters (windowMs=5000, tick=1000ms). This test ran
+// windowMs=3000 / tick=200ms under timingScale=0.2 until C58, so its wall-clock
+// latency was never the production figure — asserting it here measured host load,
+// not the brain (measured 2026-08-18: 12.5% failure over 40 runs). It still
+// asserts no latency, but since C58 it runs the production window and tick
+// (5000 ms / 1000 ms) under timingScale=0.5: RuleBrain's line is an exact
+// binomial tail budgeted at production's n≈62 per agent, and its baseline EWMA
+// moves per TICK, so a 200 ms tick learned 5× faster than production. With both,
+// a regression still filling the window dragged agent-C's baseline from 0.92 to
+// 0.88 and the 0.70 window sat on the line (pass 0.667, line 0.667: no fire).
 //
 // The brain must be given a REAL baseline before the scenario starts. Its
 // baseline EWMA has α=0.05 (half-life ≈13.5 ticks) and is seeded from the first
@@ -154,36 +162,43 @@ describe("E2E AR — production-config (virtual clock, 異議 1 fix)", () => {
 //     so the wiring is still exercised live — only the pass/fail content is
 //     pinned. Failures 5/40 → 0/30.
 
-describe("E2E AR — agent regression (live stack, real timers)", { timeout: 30_000 }, () => {
-  // C58: the "0/30" above was measured on the old seededRng, whose seeds all shared one cycle. With
-  // independent seeds (C56) this fails ~1 in 5 alone; kept running as todo until C58 decides the fix.
-  test("a real regression reaches a rerouteSchema decision for agent-C", {
-    todo: "C58: measured on the shared-cycle seededRng; fails ~1/5 with independent seeds",
-  }, async () => {
+describe("E2E AR — agent regression (live stack, real timers)", { timeout: 45_000 }, () => {
+  // C58: the "0/30" and "converges to 0.955–0.960" above were measured on the old seededRng, whose
+  // seeds all shared one cycle. With independent seeds (C56) this failed ~1 in 5 alone; seed 42 now
+  // learns agent-C at ≈0.92.
+  test("a real regression reaches a rerouteSchema decision for agent-C", async () => {
     const gen = new MockStreamGenerator({ rng: seededRng(42) });
-    // windowMs=3000: fills quickly enough but has lower passRate variance than 1s
-    const adapter = new TestorAdapter({ windowMs: 3_000 });
+    // windowMs=5000, the production window (C58). The 3 s window used until C58 held n≈37 per
+    // agent, where a 0.70 window falls under agent-C's line only 58% of the time (93% at n≈62).
+    const adapter = new TestorAdapter({ windowMs: 5_000 });
     const brain = new RuleBrain();
 
     gen.onEvent((e) => adapter.push(e));
-    // timingScale=0.2: AR baseline=2s, regression window=6s (total scenario 8s)
-    gen.start({ rate: 50, timingScale: 0.2 });
+    // timingScale=0.5: AR baseline=5s, regression window=15s (total scenario 20s)
+    gen.start({ rate: 50, timingScale: 0.5 });
+    const TICK_MS = 1_000; // production tick: the baseline EWMA moves per tick
 
-    // Let the 3s adapter window fill with pure baseline BEFORE the brain's first
-    // observation, so the EWMA is seeded from a full ~37-event window (≈0.95)
+    // Let the 5s adapter window fill with pure baseline BEFORE the brain's first
+    // observation, so the EWMA is seeded from a full ~62-event window (≈0.95)
     // rather than from whatever a nearly empty one happened to show.
-    await sleep(3_200);
+    await sleep(5_200);
 
-    // Kick off scenario in background (don't await — baseline sleep is 2s)
+    // Six ticks on pure baseline before the scenario, so that with the scenario's
+    // own 5s baseline phase the brain is past WARMUP_TICKS=10 when regression starts.
+    for (let i = 0; i < 6; i++) {
+      brain.observe(adapter.snapshot());
+      brain.decide();
+      await sleep(TICK_MS);
+    }
+
+    // Kick off scenario in background (don't await — baseline phase is 5s)
     void gen.runScenario("AR");
 
     // Tick until the scenario log confirms regression has actually started,
     // rather than assuming a fixed sleep offset lines up with runAR's internal
     // timer. The two are independent real-timer chains, and under CPU contention
     // an assumed offset could land after regression already began, silently
-    // contaminating the learned baseline (ROADMAP_BRIEF.md 2026-08-05). The
-    // scenario's own 2s baseline phase doubles as EWMA settling time — ~20 ticks
-    // on full windows, comfortably past WARMUP_TICKS=10.
+    // contaminating the learned baseline (ROADMAP_BRIEF.md 2026-08-05).
     let regressionStartMs: number | null = null;
     const warmupDeadline = Date.now() + 8_000;
     while (Date.now() < warmupDeadline) {
@@ -191,7 +206,7 @@ describe("E2E AR — agent regression (live stack, real timers)", { timeout: 30_
       brain.decide();
       const entry = gen.getScenarioLog().find((e) => e.phase === "regression_start");
       if (entry) { regressionStartMs = entry.ts; break; }
-      await sleep(100);
+      await sleep(TICK_MS);
     }
     assert.ok(regressionStartMs !== null, "AR: scenario should log regression_start within 8s");
 
@@ -204,7 +219,8 @@ describe("E2E AR — agent regression (live stack, real timers)", { timeout: 30_
       (d) =>
         d.type === "rerouteSchema" &&
         (d.meta as { agentId?: string })?.agentId === "agent-C",
-      8_000,
+      12_000,
+      TICK_MS,
     );
 
     gen.stop();
@@ -455,47 +471,24 @@ describe("E2E RC — retroactive re-observation", () => {
 // events/agent (σ≈0.041). It also fed independent per-tick samples, missing the
 // 80% window overlap (1s tick × 5s window) that makes a deep noise excursion
 // linger across consecutive ticks. This test runs the FULL stack (generator →
-// adapter → brain) at production config across many seeds and asserts that pure
+// adapter → brain, rule-brain-quiet.ts) at production config across many seeds and asserts that pure
 // baseline produces ZERO decisions. This is the regression test for the
 // per-agent-baseline fix: with a global 0.80 bar, ~30% of seeds fired a spurious
 // agent-B rerouteSchema here. (Mirrors server/baseline-quiet-sim.mjs.)
 //
 // C58: that "quiet on all 20 seeds" was one sample — the old seededRng ran every seed into one cycle of
 // 37,956 draws. With independent seeds (C56) 8/20 fire, and 68/200 (34%) over seeds 1–200, spread over all
-// four agents. The line stays at zero; the test runs as todo until C58 fixes RuleBrain, not the seeds.
+// four agents. C58 fixed RuleBrain, not the seeds: the 3.5σ normal line sat at an exact binomial
+// tail of ~1e-3, and 2 ticks over one 5 s window are one sample. The line is now the exact tail at
+// TAIL_ALPHA (a 0.1%-per-600 s budget); seeds 1–200 fire 0 (ROADMAP_BRIEF 2026-12-24).
 
 describe("E2E baseline quiet — full stack, production config", { timeout: 60_000 }, () => {
-  test("no spurious decisions over 600s × multiple seeds (per-agent baseline)", {
-    todo: "C58: 8/20 seeds fire with independent seeds (34% over 200); the line stays at zero",
-  }, () => {
+  test("no spurious decisions over 600s × multiple seeds (per-agent baseline)", () => {
     const SEEDS = 20;
-    const TOTAL_EVENTS = 30_000; // 600 virtual seconds at 50 evt/s
     const offenders: string[] = [];
-
     for (let s = 1; s <= SEEDS; s++) {
-      let vt = 0;
-      const clock = () => vt;
-      const gen   = new MockStreamGenerator({ rng: seededRng(s), clockFn: clock });
-      const adap  = new TestorAdapter({ windowMs: 5_000, clockFn: clock });
-      const brain = new RuleBrain();
-      gen.onEvent((e) => adap.push(e));
-
-      const decisions: { t: number; type: string; agent?: unknown }[] = [];
-      let nextTick = 5_000; // let the window fill before the first observe
-      for (let i = 0; i < TOTAL_EVENTS; i++) {
-        vt = i * 20;
-        gen.singleTick();
-        if (vt >= nextTick) {
-          brain.observe(adap.snapshot());
-          for (const d of brain.decide()) {
-            decisions.push({ t: vt, type: d.type, agent: (d.meta as { agentId?: unknown })?.agentId });
-          }
-          nextTick += 1_000;
-        }
-      }
-      if (decisions.length > 0) {
-        offenders.push(`seed=${s}: ${JSON.stringify(decisions)}`);
-      }
+      const decisions = runBaselineQuiet(s);
+      if (decisions.length > 0) offenders.push(`seed=${s}: ${JSON.stringify(decisions)}`);
     }
 
     assert.equal(
