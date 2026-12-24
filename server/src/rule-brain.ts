@@ -252,7 +252,7 @@ export class RuleBrain implements BrainAdapter {
         // everything above the firing line. The two were the same line until C58; the
         // exact-tail line sits further down (0.774 for agent-A/C at n≈62), and learning
         // down to it let a regression still filling the window drag its own baseline
-        // with it (live AR, 200 ms ticks: 0.92 → 0.78, never fired).
+        // with it (live AR, 200 ms ticks: 0.92 → 0.88, never fired).
         const healthy = a.passRate >= Math.max(prev - this.baselineDelta(), THRESHOLD_FLOOR);
         if (healthy) {
           this.agentBaseline.set(

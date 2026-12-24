@@ -110,7 +110,7 @@ ANTHROPIC_API_KEY=sk-... node dist/run-ab-strategy-b.js --arm=curated_context --
 | Brain の次段 | 決定の可逆性と審議の記録 (C45)、curator の旗でだけ訊く `curated` (C46、実モデルは未測定) |
 | 予見の名乗り (F3、C47) | 植え込みで 3 基準のうち 2 つが不成立。本番には載せない |
 
-次: C58 はレビュー待ち。提案は C11・C57。
+次: 予定は空。提案は C11・C57。
 
 ## 実データ較正期間の運用
 

@@ -480,7 +480,7 @@ describe("E2E RC — retroactive re-observation", () => {
 // 37,956 draws. With independent seeds (C56) 8/20 fire, and 68/200 (34%) over seeds 1–200, spread over all
 // four agents. C58 fixed RuleBrain, not the seeds: the 3.5σ normal line sat at an exact binomial
 // tail of ~1e-3, and 2 ticks over one 5 s window are one sample. The line is now the exact tail at
-// TAIL_ALPHA (a 0.1%-per-600 s budget); seeds 1–200 fire 0 (ROADMAP_BRIEF 2026-12-24).
+// TAIL_ALPHA (a 0.1%-per-600 s budget); seeds 1–20 fire 0, seeds 1–200 fire 2 (ROADMAP_BRIEF 2026-12-24).
 
 describe("E2E baseline quiet — full stack, production config", { timeout: 60_000 }, () => {
   test("no spurious decisions over 600s × multiple seeds (per-agent baseline)", () => {

@@ -32,8 +32,8 @@ L1〜L5 は devlog 側の工程名で、台帳の C<n> とは別物。
 - C55 (12-20): 固定 `#regroup` を帰無にした `CuratedPlanner` のハーネス (`c55-*.ts`・スタブだけ)。決定論の 2 スタブはどちらも線を割り、③ のバーストの線は届かない形だった
 - C56 (12-22): `seededRng` を `mulberry32` に揃えた。独立なシードで、RuleBrain の baseline の誤警報 34% が出た (旧 `seededRng` は全シードが同じサイクルで、「20 シードで 0」は 1 標本だった)
 - C59 (12-22): 受け手の `parseJunit` が名前に `>` を含む試験を 1 つの `testId` に潰していたのを直した。`mulberry32` は `prng.ts` の 1 つだけ
-- C58 (12-24・レビュー待ち): RuleBrain の発火線を正確な二項の裾 (`TAIL_ALPHA`) にし `REGRESSION_TICKS=1`。誤警報は 200 シードで 34% → 1%、AR の 5 秒以内は 93% → 87% (user 決定)
-- **次**: 台帳 `## 予定` の C58 はレビューと閉じる判断待ち。提案は C11・C57 (③ の決め直し、実モデルの起票はその後)
+- C58 (12-24): RuleBrain の発火線を正確な二項の裾 (`TAIL_ALPHA`) にし `REGRESSION_TICKS=1`。誤警報は 200 シードで 34% → 1%、AR の 5 秒以内は 93% → 87% (user 決定)、RC (2 秒バースト) は 200/200 → 190/200
+- **次**: 台帳 `## 予定` は空。提案は C11・C57 (③ の決め直し、実モデルの起票はその後)
 - 数値・日付つきの経緯は `grep -n "^## " docs/devlog/ROADMAP_BRIEF.md` で見出しを引き、該当節だけ `Read` する (全文は 700 KB 超)
 
 | | dcp-minecraft | dcp-lighthouse |

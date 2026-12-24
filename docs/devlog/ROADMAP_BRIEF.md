@@ -8010,3 +8010,5 @@ user 決定。対象はモックへの合成の植え込み (① 1 agent 局在 
 - live AR は本番と同じ窓 5 秒・tick 1 秒 (`timingScale` 0.5) にした。3 秒窓は n≈37 で 0.70 の窓が線の下に入るのが 58%、200 ms tick は EWMA が本番の 5 倍速く動く
 - baseline quiet (固定の 20 シード) と live AR の todo を外した。線もシードも変えていない
 - 200 シードの数えは `node dist/run-rule-brain-quiet-report.js`
+
+**レビューで足した測定 (同日)**: RC も同じ発火線を使う。agent-C の pass 率 0.20 が 2 秒 (20 s〜22 s) の植え込みを、本番の設定でシード 1〜200 に流すと、RC の `replayRequest` は直す前 (`7993d3d`) 200/200、直した後 190/200。同じ 2 秒バーストで AR の `rerouteSchema` も出る (200 → 195)。AR が短いバーストにも出るのは C58 の前からで、変わっていない
