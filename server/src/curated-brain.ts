@@ -24,6 +24,7 @@
 import type { BrainDecisionType } from "./brain-adapter.js";
 import { DECISION_REVERSIBILITY } from "./brain-adapter.js";
 import type { BrainPlanner, DeliberationPlan } from "./claude-brain.js";
+import { LENS_ANSWER_SCHEMA } from "./claude-brain.js";
 import type { QObserveParams } from "./q-registry.js";
 import type { SnapshotPackage } from "./snapshot-curator.js";
 import type { STSnapshot } from "./testor-adapter.js";
@@ -238,7 +239,7 @@ export const CURATED_ANSWER_SCHEMA: Record<string, unknown> = {
         properties: {
           type: { type: "string", enum: [...CURATED_ALLOWED_TYPES] },
           reason: { type: "string" },
-          lens: { type: ["object", "null"] },
+          lens: LENS_ANSWER_SCHEMA,
         },
       },
     },

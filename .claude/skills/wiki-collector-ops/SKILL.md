@@ -24,7 +24,7 @@ description: Reference for the Wikimedia EventStreams collector (server/src/wiki
 空きが 100 GiB を切ったときだけ、古い日から消す。点検のついでに `cd server && node dist/run-wiki-retention.js` (dry run) で見て、必要なら `--apply`。
 直近 14 日と全ての保留の週は消さない。**消した日は `data/wikimedia/pruned.jsonl` に載り、その日に触れる範囲はレポートが拒否する** (欠けた日は静穏と読まれるため)。手で日別ファイルを消すときも同じ行を足すこと。
 
-## 1. 点検 (再起動・スリープの後は必ず)
+## 1. 点検 (user の指示で収集を再開している間、再起動・スリープのたび)
 
 ```powershell
 $pidf = Get-Content data\collector.pid

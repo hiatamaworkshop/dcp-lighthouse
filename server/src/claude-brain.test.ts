@@ -9,7 +9,8 @@
 
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { ClaudeBrain, parseBrainAnswer, renderBrainPrompt } from "./claude-brain.js";
+import { BRAIN_ANSWER_SCHEMA, ClaudeBrain, parseBrainAnswer, renderBrainPrompt } from "./claude-brain.js";
+import { CURATED_ANSWER_SCHEMA } from "./curated-brain.js";
 import { validateObserveParams } from "./lens.js";
 import type { STSnapshot } from "./testor-adapter.js";
 
@@ -68,6 +69,52 @@ describe("renderBrainPrompt", () => {
     const prompt = renderBrainPrompt([snap(1000), snap(2000)], 5);
     assert.match(prompt, /REFERENCE \(0 tick\(s\)/);
     assert.match(prompt, /the observation period is all the history there is/);
+  });
+});
+
+describe("renderBrainPrompt under the replay target's constraints", () => {
+  // What index.ts's gate reads as under the mock profile (forecast#fine needs a summarizable lens).
+  const MOCK = { epochAlign: true, decay: false, quantiles: false };
+
+  test("offers only the epoch grid and no decay when the gate refuses the rest", () => {
+    const prompt = renderBrainPrompt([snap(1000)], 1, MOCK);
+    assert.match(prompt, /align +"epoch"\. Set it in every lens/);
+    assert.match(prompt, /origin +number; phase of the epoch grid\nYou may also set/);
+    assert.doesNotMatch(prompt, /first_event|decay|step\(cutoff|exp\(tau/);
+  });
+
+  test("the Brain reads the constraints at every ask", async () => {
+    const prompts: string[] = [];
+    let limits = { epochAlign: false, decay: true, quantiles: true };
+    const brain = new ClaudeBrain({
+      askFn: async (p) => { prompts.push(p); return `{"decisions":[]}`; },
+      minIntervalMs: 0,
+      lensConstraints: () => limits,
+    });
+    brain.observe(snap(1000)); await settle();
+    limits = MOCK;
+    brain.observe(snap(2000)); await settle();
+    assert.match(prompts[0]!, /first_event/);
+    assert.doesNotMatch(prompts[1]!, /first_event/);
+  });
+});
+
+describe("answer schemas", () => {
+  test("every object closes additionalProperties and lists its keys, as structured outputs require", () => {
+    let objects = 0;
+    const walk = (node: unknown, path: string): void => {
+      if (typeof node !== "object" || node === null) return;
+      const n = node as Record<string, unknown>;
+      if (n.type === "object" || (Array.isArray(n.type) && n.type.includes("object"))) {
+        objects++;
+        assert.equal(n.additionalProperties, false, `${path} must set additionalProperties: false`);
+        assert.ok(Object.keys((n.properties as object | undefined) ?? {}).length > 0, `${path} must list its keys`);
+      }
+      for (const [k, v] of Object.entries(n)) walk(v, `${path}.${k}`);
+    };
+    walk(BRAIN_ANSWER_SCHEMA, "brain");
+    walk(CURATED_ANSWER_SCHEMA, "curated");
+    assert.equal(objects, 6, "envelope, decision and lens in each schema");
   });
 });
 

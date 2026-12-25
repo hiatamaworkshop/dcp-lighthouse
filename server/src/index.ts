@@ -473,6 +473,7 @@ if (BRAIN_MODE === "claude" || BRAIN_MODE === "curated") {
   claudeBrain = new ClaudeBrain({
     askFn,
     lensGate: refuseUnrunnableLens,
+    lensConstraints: () => lensConstraintsOf(refuseUnrunnableLens),
     minIntervalMs: CLAUDE_BRAIN_INTERVAL_MS,
     onError: (err) => console.warn(`[shadow] deliberation failed: ${err.message}`),
     ...(brainLog !== undefined ? { onDeliberation: (t) => void brainLog.record(t) } : {}),

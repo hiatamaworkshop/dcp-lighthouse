@@ -83,7 +83,10 @@ for(const l of lines){
 
 ### RC が正常なときに出るもの
 
-1. `rerouteSchema` — バースト中。`agent-C pass rate` が 60〜70% 前後まで落ちて学習 baseline − 10pt を下回る
+発火線は `min(学習 baseline − 10pt, 正確な二項の裾)` で、agent-C は約 0.77 (n≈62)。200 シードで 1 は 195、2 は 190 なので、
+1 回出ないだけでは故障と判断せず、もう一度流す。
+
+1. `rerouteSchema` — バースト中。`agent-C pass rate` が発火線を下回る
 2. `replayRequest` — 回復時。`params` に **`window_ms:1000` と `fromTs`/`toTs` が載っていること** (区間指定 replay の配線確認点)
 3. `replay_snapshot` — 細窓・agent 別再観測の `[agent-C]` `dip` タイル (実測例 2026-09-27: `0.143 vs baseline 0.954, 9.90σ`)
 

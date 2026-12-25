@@ -54,6 +54,7 @@ import type { BrainAdapter, BrainDecision, BrainDecisionType } from "./brain-ada
 import type { STSnapshot } from "./testor-adapter.js";
 import type { QObserveParams } from "./q-registry.js";
 import { validateObserveParams } from "./lens.js";
+import type { LensConstraints } from "./curated-brain.js";
 
 // ── Configuration ───────────────────────────────────────────────────────────
 
@@ -103,6 +104,11 @@ export interface ClaudeBrainOptions {
    * pipeline could actually have done.
    */
   lensGate?: (lens: QObserveParams) => void;
+  /**
+   * What `lensGate` refuses, read at each ask so the prompt offers only lenses
+   * that can pass. Absent = no restriction is stated. A planner states its own.
+   */
+  lensConstraints?: () => LensConstraints;
   clockFn?: () => number;
   /**
    * Called when a deliberation throws. Failures must be loud: a Brain that
@@ -245,7 +251,18 @@ export interface DeliberationRecord {
 
 // ── Prompt rendering ────────────────────────────────────────────────────────
 
-const PREAMBLE = `You are the Brain of an observation pipeline watching a stream of automated test results.
+/** The instructions, listing only the lens fields the replay target would accept. */
+function preamble(limits?: LensConstraints): string {
+  const align = limits?.epochAlign === true
+    ? `"epoch". Set it in every lens: a lens without it is refused here`
+    : `"epoch" or "first_event"`;
+  const decay = limits?.decay === false
+    ? ""
+    : `
+  decay              "step(cutoff=now-60s)" or "exp(tau=300s)"
+  decay_anchor       "segment_end" or "now"`;
+
+  return `You are the Brain of an observation pipeline watching a stream of automated test results.
 Several coding agents (agent-A..agent-D) emit test outcomes; each event is pass=1 or fail=0, so a pass rate is a window mean.
 Coverage is tracked over a fixed 256-bit area space grouped into domains (auth, payment, ui, utils).
 
@@ -263,21 +280,45 @@ About replayRequest: the pipeline keeps raw events, so a period that looks flat 
 one lens can be re-observed through another. This is not re-running anything and not
 smoothing an estimate — it is the same retained data viewed differently. A short, deep
 dip in one agent is averaged away both by a wide window AND by mixing four agents
-together, so recovering it usually needs both a narrower window_ms and group_by.
+together.
 
 Lens ($Q[observe]) fields you may set:
   window_ms          positive ms per window
   group_by           array of key names, e.g. ["agentId"]
   downsample_factor  positive integer; merge N consecutive windows into one
-  align              "epoch" or "first_event"
-  origin             number; phase of the epoch grid
-  decay              "step(cutoff=now-60s)" or "exp(tau=300s)"
-  decay_anchor       "segment_end" or "now"
+  align              ${align}
+  origin             number; phase of the epoch grid${decay}
 You may also set "fromTs" and "toTs" on a replayRequest to bound which retained
 interval is re-observed. Use timestamps from the data below.
 
 Return one decision per finding, each with the reason that names what in the data drove it.
 When nothing warrants action, return a single decision of type "noAction".`;
+}
+
+/**
+ * A proposed lens, or null. The fields are listed because structured outputs
+ * require `additionalProperties: false` on every object, and an object with no
+ * listed keys could only come back empty. All are optional, so an omitted field
+ * stays absent instead of arriving as a null the lens gate would refuse.
+ */
+export const LENS_ANSWER_SCHEMA: Record<string, unknown> = {
+  anyOf: [
+    {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        window_ms: { type: "number" },
+        group_by: { type: "array", items: { type: "string" } },
+        downsample_factor: { type: "integer" },
+        align: { type: "string", enum: ["epoch", "first_event"] },
+        origin: { type: "number" },
+        decay: { type: "string" },
+        decay_anchor: { type: "string", enum: ["segment_end", "now"] },
+      },
+    },
+    { type: "null" },
+  ],
+};
 
 /**
  * Response schema for `output_config.format`, replacing the prose that used to
@@ -289,10 +330,8 @@ When nothing warrants action, return a single decision of type "noAction".`;
  * already reads as absent in parseBrainAnswer (`typeof x === "string"` and
  * friends), so no parsing change is needed.
  *
- * `lens` stays an unconstrained object ON PURPOSE: the rulebook for a lens is
- * validateObserveParams (the 関所, ROADMAP L3), and a second copy of it
- * expressed as JSON Schema would be a copy that drifts. The schema guarantees
- * the ENVELOPE; the gate still judges the content.
+ * `lens` is LENS_ANSWER_SCHEMA: names and types only. Which values are legal is
+ * the lens gate's call (the 関所, ROADMAP L3), not a second copy of it here.
  */
 export const BRAIN_ANSWER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -310,7 +349,7 @@ export const BRAIN_ANSWER_SCHEMA: Record<string, unknown> = {
           reason: { type: "string" },
           agentId: { type: ["string", "null"] },
           domain: { type: ["string", "null"] },
-          lens: { type: ["object", "null"] },
+          lens: LENS_ANSWER_SCHEMA,
           fromTs: { type: ["number", "null"] },
           toTs: { type: ["number", "null"] },
         },
@@ -333,8 +372,9 @@ function mean(xs: number[]): number {
 export function renderBrainPrompt(
   history: readonly STSnapshot[],
   observationTicks: number,
+  limits?: LensConstraints,
 ): string {
-  if (history.length === 0) return `${PREAMBLE}\n\n(no observations yet)`;
+  if (history.length === 0) return `${preamble(limits)}\n\n(no observations yet)`;
 
   const splitAt = Math.max(0, history.length - observationTicks);
   const reference = history.slice(0, splitAt);
@@ -375,7 +415,7 @@ export function renderBrainPrompt(
     .map((d) => `  ${d.domain} covered ${d.coveredBits}/${d.requiredBits}, gap ${d.gap}`)
     .join("\n");
 
-  return `${PREAMBLE}
+  return `${preamble(limits)}
 
 === Stream: test_result:v1 ===
 Current tick ts=${latest.ts}.
@@ -523,6 +563,7 @@ export class ClaudeBrain implements BrainAdapter {
   private readonly replayScope: string;
   /** See ClaudeBrainOptions.lensGate. */
   private readonly lensGate: (lens: QObserveParams) => void;
+  private readonly lensConstraints?: () => LensConstraints;
   private readonly clockFn: () => number;
   private readonly onError?: (err: Error) => void;
   private readonly onDeliberation?: (trace: DeliberationTrace) => void;
@@ -568,6 +609,7 @@ export class ClaudeBrain implements BrainAdapter {
     this.observationTicks = opts.observationTicks ?? DEFAULT_OBSERVATION_TICKS;
     this.replayScope = opts.replayScope ?? DEFAULT_REPLAY_SCOPE;
     this.lensGate = opts.lensGate ?? validateObserveParams;
+    this.lensConstraints = opts.lensConstraints;
     this.clockFn = opts.clockFn ?? Date.now;
     this.onError = opts.onError;
     this.onDeliberation = opts.onDeliberation;
@@ -584,7 +626,7 @@ export class ClaudeBrain implements BrainAdapter {
     if (now - this.lastDeliberationAt < this.minIntervalMs) return;
     const plan = this.planner !== undefined
       ? this.planner.plan(this.history, snapshot)
-      : { prompt: renderBrainPrompt(this.history, this.observationTicks) };
+      : { prompt: this.currentPrompt() };
     if (plan === null) return;
     this.lastDeliberationAt = now;
     void this.deliberate(snapshot, plan);
@@ -668,7 +710,7 @@ export class ClaudeBrain implements BrainAdapter {
 
   /** The prompt this Brain would send for the current history. */
   currentPrompt(): string {
-    return renderBrainPrompt(this.history, this.observationTicks);
+    return renderBrainPrompt(this.history, this.observationTicks, this.lensConstraints?.());
   }
 
   /** Hands a trace to `onDeliberation`; its failure is reported, never thrown into the deliberation. */
