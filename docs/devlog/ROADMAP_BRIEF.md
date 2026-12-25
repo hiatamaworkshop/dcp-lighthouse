@@ -8012,3 +8012,17 @@ user 決定。対象はモックへの合成の植え込み (① 1 agent 局在 
 - 200 シードの数えは `node dist/run-rule-brain-quiet-report.js`
 
 **レビューで足した測定 (同日)**: RC も同じ発火線を使う。agent-C の pass 率 0.20 が 2 秒 (20 s〜22 s) の植え込みを、本番の設定でシード 1〜200 に流すと、RC の `replayRequest` は直す前 (`7993d3d`) 200/200、直した後 190/200。同じ 2 秒バーストで AR の `rerouteSchema` も出る (200 → 195)。AR が短いバーストにも出るのは C58 の前からで、変わっていない
+
+## 2026-12-25 — prompt-audit (2 回目): 応答スキーマの `lens` を閉じ、`claude` モードのプロンプトを関所に揃えた (実 API で受理を確認)
+
+1 回目は 2026-09-27 (`7d5bf48`)。今回の変更は `b686f51`。
+
+- **応答スキーマ**: `BRAIN_ANSWER_SCHEMA` と `CURATED_ANSWER_SCHEMA` の `lens` が、キーを挙げない開いたオブジェクトだった。structured outputs は全オブジェクトに `additionalProperties: false` を求める。`LENS_ANSWER_SCHEMA` (名前と型だけ、全欄任意) にして 2 つで共有した。値の合否は従来どおり関所が決める
+- **プロンプトと関所のずれ**: mock では `forecast#fine` があるので関所は `first_event`・`align` の省略・`decay` を拒否するが、`claude` モードのプロンプトは案内し続けていた (C53 で直したのは `curated` だけ)。`lensConstraints` を渡し、審議ごとに関所へ問う
+- **レンズの助言を削除**: 「細い `window_ms` と `group_by` の両方が要る」は RC の答えそのものだった。2026-08-18 の shadow 実走とはプロンプトが違うので、件数を直接比べない
+
+**実 API の確認** (`claude-sonnet-5`、effort low、作り物の入力で各モード 1 回): 両方とも受理、`end_turn`、棄却 0、`unparseable` なし。出力は `claude` 286・`curated` 252 トークン。2026-09-27 の節の (e)「実 API 未通過」はこれで閉じる。
+
+- `claude` は 2 tick の agent-C 0.95→0.70 に、1 秒窓 × `agentId`・`align: "epoch"` の replay と reroute を出した。`curated` は `noAction`
+- 確かめたのはスキーマの受理と読み取りまで。各 1 回なので、レンズ選択の質は何も言えない (C46 の実モデル測定は未実施のまま)。`lensGate` は既定の `validateObserveParams` で通し、本番の関所での実走ではない。修正前のスキーマが本当に拒否されるかも試していない
+- `npm test` 925 件成功 (追加 3 件: 制約つきのプロンプト、審議ごとの読み直し、スキーマの全オブジェクトが閉じていること)
