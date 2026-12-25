@@ -62,7 +62,7 @@ npm test       # tsc && node --test "dist/*.test.js" (実サーバは起動し�
 **自前の試験を灯台へ送る (C37)** — `npm test` は `scripts/lighthouse-test.mjs` を通る。`LIGHTHOUSE_INGEST_URL` が未設定なら
 `node --test` をそのまま走らせるだけ (表示・終了コードは従来どおり)。設定すると JUnit の出力を足して、終わったあと 1 ビルドとして
 `<url>/ingest/build` に送る (Ctrl+C 等のシグナル中断時は送らない)。灯台が落ちている・拒否したときは警告 1 行で、終了コードは変えない。
-コミットは HEAD、未コミットの変更があれば `HEAD+dirty.<git diff HEAD のハッシュ>` (同じ HEAD の上の別の変更を「同じコミットで pass した」= flaky と読ませないため。追跡外のファイルは含まない)。同一 `--job` で複数試験が並列に重なると開始時刻順の検査で後着が 400 になるため、並列実行時は `--job` を分ける。`/status` の `liveReference.referenceUsable` で参照が盲目か使えるかを確認できる。
+コミットは HEAD、未コミットの変更があれば `HEAD+dirty.<ハッシュ>` (同じ HEAD の上の別の変更を「同じコミットで pass した」= flaky と読ませないため)。ハッシュは `git diff HEAD` と、無視されていない追跡外のファイルから取る。追跡外のファイルは中身を使い、1 MiB を超えるものだけ大きさと更新時刻で代える (C54)。同一 `--job` で複数試験が並列に重なると開始時刻順の検査で後着が 400 になるため、並列実行時は `--job` を分ける。`/status` の `liveReference.referenceUsable` で参照が盲目か使えるかを確認できる。
 
 ```sh
 # 受け手: 窓を出さずに常駐 (test-stream + ingest + LIGHTHOUSE_PERSIST_HISTORY=10 + LIGHTHOUSE_INGEST_LOG=data/ingest/builds.jsonl
